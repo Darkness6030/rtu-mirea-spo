@@ -9,6 +9,8 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 
 from backend import main
+from backend.integrations import soundcloud
+from backend.security import HASHER
 
 P = "/api/v1"
 SCHEMA = Path(__file__).resolve().parents[1] / "database/schema.sql"
@@ -31,7 +33,7 @@ def client(monkeypatch):
                 for name in ("owner", "other"):
                     db.execute(
                         "INSERT INTO admins(id,login,password_hash,display_name) VALUES (%s,%s,%s,%s)",
-                        (uuid4(), name, main.HASHER.hash("long-test-password"), name),
+                        (uuid4(), name, HASHER.hash("long-test-password"), name),
                     )
             yield TestClient(main.app)
         finally:
@@ -102,15 +104,15 @@ def test_round_vote_and_results(client, monkeypatch):
     assert joined.status_code == 200, joined.text
     p = {"Authorization": "Bearer " + joined.json()["access_token"]}
     urn = "soundcloud:tracks:123"
-    monkeypatch.setattr(
-        main,
-        "soundcloud",
-        lambda *_: {
+
+    async def fake_soundcloud(*_):
+        return {
             "urn": urn,
             "title": "Demo",
             "permalink_url": "https://soundcloud.com/example/demo",
-        },
-    )
+        }
+
+    monkeypatch.setattr(soundcloud, "request", fake_soundcloud)
     first = client.post(path + "/tracks", headers=p, json={"external_id": urn})
     assert first.status_code == 201, first.text
     tid = first.json()["id"]
@@ -177,3 +179,15 @@ def test_participant_scoped_and_blocked(client):
         == 200
     )
     assert client.get(path, headers=ph).status_code == 403
+
+
+def test_event_creation_rolls_back_when_validation_fails(client):
+    headers = auth(client)
+    response = client.post(
+        P + "/events",
+        headers=headers,
+        json={"title": "Invalid schedule", "ends_at": "2030-01-01T00:00:00Z"},
+    )
+    assert response.status_code == 422
+    assert response.json() == {"error": {"code": "INVALID_DATES"}}
+    assert client.get(P + "/events", headers=headers).json() == []

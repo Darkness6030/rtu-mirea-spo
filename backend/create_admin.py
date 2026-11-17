@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import psycopg
 
-from backend.main import HASHER
+from backend.security import HASHER
 
 
 def main():

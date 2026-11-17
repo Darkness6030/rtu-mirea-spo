@@ -1,0 +1,55 @@
+from datetime import datetime
+from uuid import UUID
+
+from pydantic import BaseModel, Field
+
+
+class Credentials(BaseModel):
+    login: str = Field(min_length=1, max_length=100)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class EventData(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=2000)
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+
+
+class InviteData(BaseModel):
+    limit: int = Field(gt=0)
+    expires_at: datetime | None = None
+
+
+class JoinData(BaseModel):
+    pass_token: str = Field(min_length=32, max_length=150)
+    name: str = Field(min_length=1, max_length=50)
+
+
+class RoundData(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    track_ids: list[UUID] = Field(min_length=1, max_length=500)
+
+
+class TrackData(BaseModel):
+    external_id: str = Field(min_length=1, max_length=160)
+
+
+class ParticipantEdit(BaseModel):
+    name: str = Field(min_length=1, max_length=50)
+    status: str = Field(pattern="^(active|blocked)$")
+
+
+class TrackEdit(BaseModel):
+    display_title: str | None = Field(default=None, max_length=200)
+    status: str = Field(pattern="^(active|hidden)$")
+
+
+class VoteData(BaseModel):
+    value: str = Field(pattern="^(like|dislike|void)$")
+    version: int = Field(default=0, ge=0)
+    reason: str | None = Field(default=None, max_length=1000)
+
+
+class Exclusion(BaseModel):
+    reason: str = Field(min_length=1, max_length=1000)
