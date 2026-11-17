@@ -21,7 +21,6 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgresql://track_vote:track_vote_local@db:5432/track_vote
-      SOUNDCLOUD_ACCESS_TOKEN: "${SOUNDCLOUD_ACCESS_TOKEN:-}"
       TRACK_VOTE_ADMIN_PASSWORD: "${TRACK_VOTE_ADMIN_PASSWORD:-}"
     ports:
       - "127.0.0.1:${TRACK_VOTE_PORT:-8000}:8000"

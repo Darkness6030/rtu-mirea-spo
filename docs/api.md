@@ -18,12 +18,12 @@ JSON, идентификаторы UUID, даты ISO 8601 с часовым п�
 | PUT, DELETE /events/{eid}/invites/{iid} | Владелец: лимит и срок либо отзыв (204) |
 | GET /events/{eid}/participants | Владелец: список участников |
 | PUT /events/{eid}/participants/{pid} | Владелец: name, status (active или blocked) |
-| GET /events/{eid}/soundcloud/search?q=… | Сессия: первые 20 результатов поиска |
-| GET, POST /events/{eid}/tracks | Сессия: список, добавление по external_id (SoundCloud URN) |
+| GET /events/{eid}/youtube/search?q=… | Сессия: до 10 результатов поиска YouTube по названию или исполнителю |
+| GET, POST /events/{eid}/tracks | Сессия: список, добавление по external_id (ID YouTube из 11 символов) |
 | PUT /events/{eid}/tracks/{tid} | Владелец: display_title и status (active или hidden) |
 | GET, POST /events/{eid}/rounds | Сессия: список; владелец: черновик с title и track_ids |
 | POST /events/{eid}/rounds/{rid}/state/{target} | Владелец: открыть или закрыть раунд |
-| GET /events/{eid}/rounds/{rid}/cards | Сессия: карточки, ссылка SoundCloud, свой голос и версия |
+| GET /events/{eid}/rounds/{rid}/cards | Сессия: карточки, ссылка YouTube и embed_url, свой голос и версия |
 | POST /events/{eid}/rounds/{rid}/cards/{cid}/exclude | Владелец: исключить карточку с reason |
 | PUT /events/{eid}/rounds/{rid}/cards/{cid}/vote | Участник: value и version для своего голоса |
 | PUT /events/{eid}/rounds/{rid}/cards/{cid}/votes/{pid} | Владелец: исправить существующий голос с reason |
@@ -41,9 +41,18 @@ JSON, идентификаторы UUID, даты ISO 8601 с часовым п�
 Первый голос: `{"value":"like","version":0}`. Правка передаёт последнюю известную версию.
 Допустимы like, dislike, void. Повтор того же значения возвращает текущий голос;
 другая оценка с устаревшей версией даёт 409. В очереди клиент использует карточки
-с vote=null или vote=void. Для плеера возвращается permalink_url.
+с vote=null или vote=void. Для будущего плеера возвращается embed_url, а permalink_url ведёт на страницу YouTube.
+Исторические карточки SoundCloud отдаются с прежней ссылкой и embed_url=null.
 
 Формат ошибок приложения: `{"error":{"code":"VOTE_VERSION_CONFLICT"}}`.
 401 — нет действующего JWT или неверный вход; 403 — неподходящая роль или блокировка;
 404 — ресурс отсутствует или принадлежит другому мероприятию; 409 — конфликт состояния,
-версии, лимита или ограничения БД; 422 — невалидный ввод; 502/503 — проблема SoundCloud.
+версии, лимита или ограничения БД; 422 — невалидный ввод; 502/503 — проблема YouTube.
+
+
+Поиск не требует ключа: сервер вызывает yt-dlp в режиме поиска по публичному
+YouTube, без загрузки медиа. Результат содержит external_id, title, uploader,
+duration_ms, artwork_url, permalink_url и embed_url. Для добавления отправьте
+`{"external_id":"M7lc1UVf-VE"}`; сервер перепроверяет видео через YouTube oEmbed.
+Длительность может быть доступна в выдаче, но oEmbed не возвращает её для сохранения.
+Если встраивание ограничено, используется ссылка на страницу видео.

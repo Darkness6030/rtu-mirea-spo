@@ -12,8 +12,16 @@ docker compose up --build
 `admin` и пароль из строки `Local administrator credentials` в выводе.
 При желании задайте собственный первый пароль через `TRACK_VOTE_ADMIN_PASSWORD`
 (от 12 символов). На существующих данных этот параметр пароль не меняет.
-Токен SoundCloud необязателен для запуска, но нужен для поиска.
-Передайте его через `SOUNDCLOUD_ACCESS_TOKEN` в окружении или в локальном `.env`.
+Для поиска YouTube не нужен ключ. Контейнеру нужен сетевой доступ к YouTube.
+
+Если том PostgreSQL уже создан предыдущей версией, один раз примените миграцию.
+Она сохраняет треки, раунды и голоса:
+
+```sh
+docker compose exec -T db psql -U track_vote -d track_vote -v ON_ERROR_STOP=1 < database/migration_youtube.sql
+```
+
+Без Docker примените этот же SQL через `psql "$DATABASE_URL"` к существующей базе.
 
 Для фонового режима: `docker compose up -d --build`, пароль можно посмотреть
 через `docker compose logs api`, пока сохранены логи первого запуска.
@@ -39,8 +47,7 @@ python -m uvicorn backend.main:app
 ```
 
 Откройте http://127.0.0.1:8000/docs. Войдите через POST /api/v1/auth/admin,
-затем передайте access_token в Authorize. Для поисковых запросов потребуется
-действующий SOUNDCLOUD_ACCESS_TOKEN зарегистрированного приложения. Развёртывание
+затем передайте access_token в Authorize. Развёртывание
 должно хранить JWT_SECRET отдельно от исходников; смена ключа прекращает действие
 прежних токенов и пропусков. Для интеграционных тестов создайте отдельную тестовую БД.
 

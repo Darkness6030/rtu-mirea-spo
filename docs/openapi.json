@@ -624,10 +624,10 @@
         }
       }
     },
-    "/api/v1/events/{eid}/soundcloud/search": {
+    "/api/v1/events/{eid}/youtube/search": {
       "get": {
         "summary": "Search Tracks",
-        "operationId": "search_tracks_api_v1_events__eid__soundcloud_search_get",
+        "operationId": "search_tracks_api_v1_events__eid__youtube_search_get",
         "security": [
           {
             "HTTPBearer": []
@@ -659,7 +659,13 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/YouTubeSearchResult"
+                  },
+                  "title": "Response Search Tracks Api V1 Events  Eid  Youtube Search Get"
+                }
               }
             }
           },
@@ -1042,6 +1048,132 @@
         }
       }
     },
+    "/api/v1/events/{eid}/rounds/{rid}/results": {
+      "get": {
+        "summary": "Results",
+        "operationId": "results_api_v1_events__eid__rounds__rid__results_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "eid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Eid"
+            }
+          },
+          {
+            "name": "rid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/events/{eid}/rounds/{rid}/cards/{cid}/exclude": {
+      "post": {
+        "summary": "Exclude Card",
+        "operationId": "exclude_card_api_v1_events__eid__rounds__rid__cards__cid__exclude_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "eid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Eid"
+            }
+          },
+          {
+            "name": "rid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rid"
+            }
+          },
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Cid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Exclusion"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/events/{eid}/rounds/{rid}/cards/{cid}/vote": {
       "put": {
         "summary": "Vote",
@@ -1172,132 +1304,6 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/VoteData"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/events/{eid}/rounds/{rid}/results": {
-      "get": {
-        "summary": "Results",
-        "operationId": "results_api_v1_events__eid__rounds__rid__results_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "eid",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Eid"
-            }
-          },
-          {
-            "name": "rid",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Rid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/events/{eid}/rounds/{rid}/cards/{cid}/exclude": {
-      "post": {
-        "summary": "Exclude Card",
-        "operationId": "exclude_card_api_v1_events__eid__rounds__rid__cards__cid__exclude_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "eid",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Eid"
-            }
-          },
-          {
-            "name": "rid",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Rid"
-            }
-          },
-          {
-            "name": "cid",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Cid"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Exclusion"
               }
             }
           }
@@ -1521,8 +1527,7 @@
         "properties": {
           "external_id": {
             "type": "string",
-            "maxLength": 160,
-            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]{11}$",
             "title": "External Id"
           }
         },
@@ -1629,6 +1634,67 @@
           "value"
         ],
         "title": "VoteData"
+      },
+      "YouTubeSearchResult": {
+        "properties": {
+          "external_id": {
+            "type": "string",
+            "title": "External Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "uploader": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uploader"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "artwork_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artwork Url"
+          },
+          "permalink_url": {
+            "type": "string",
+            "title": "Permalink Url"
+          },
+          "embed_url": {
+            "type": "string",
+            "title": "Embed Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "external_id",
+          "title",
+          "permalink_url",
+          "embed_url"
+        ],
+        "title": "YouTubeSearchResult"
       }
     },
     "securitySchemes": {

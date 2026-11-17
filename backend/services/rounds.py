@@ -92,7 +92,10 @@ async def cards(eid: UUID, rid: UUID, actor: Actor, conn: Connection):
         conn,
         """SELECT rt.id,coalesce(rt.title_snapshot,et.display_title,t.title) AS title,
            coalesce(rt.artist_snapshot,t.artist_name,t.uploader_name) AS artist,
-           t.permalink_url,t.artwork_url,v.value AS vote,coalesce(v.version,0) AS version
+           t.permalink_url,t.artwork_url,t.provider,t.external_id,
+           CASE WHEN t.provider='youtube' THEN
+           'https://www.youtube-nocookie.com/embed/' || t.external_id END AS embed_url,
+           v.value AS vote,coalesce(v.version,0) AS version
            FROM round_tracks rt JOIN event_tracks et ON et.id=rt.event_track_id
            JOIN tracks t ON t.id=et.track_id
            LEFT JOIN votes v ON v.round_track_id=rt.id AND v.participant_id=%s

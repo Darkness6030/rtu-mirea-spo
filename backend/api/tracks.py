@@ -3,16 +3,13 @@ from uuid import UUID
 from fastapi import APIRouter
 
 from backend.api.dependencies import CurrentActor, CurrentAdmin, Db
-from backend.schemas import (
-    TrackData,
-    TrackEdit,
-)
+from backend.schemas import TrackData, TrackEdit, YouTubeSearchResult
 from backend.services import tracks as service
 
 router = APIRouter()
 
 
-@router.get("/events/{eid}/soundcloud/search")
+@router.get("/events/{eid}/youtube/search", response_model=list[YouTubeSearchResult])
 async def search_tracks(eid: UUID, q: str, actor: CurrentActor, conn: Db):
     return await service.search_tracks(eid, q, actor, conn)
 

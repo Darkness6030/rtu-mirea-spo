@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 
 from backend import main
-from backend.integrations import soundcloud
+from backend.integrations import youtube
 from backend.security import HASHER
 
 P = "/api/v1"
@@ -103,25 +103,43 @@ def test_round_vote_and_results(client, monkeypatch):
     )
     assert joined.status_code == 200, joined.text
     p = {"Authorization": "Bearer " + joined.json()["access_token"]}
-    urn = "soundcloud:tracks:123"
+    video_id = "M7lc1UVf-VE"
 
-    async def fake_soundcloud(*_):
-        return {
-            "urn": urn,
-            "title": "Demo",
-            "permalink_url": "https://soundcloud.com/example/demo",
-        }
+    async def fake_lookup(external_id):
+        assert external_id == video_id
+        return {"title": "Demo", "uploader": "Test channel"}
 
-    monkeypatch.setattr(soundcloud, "request", fake_soundcloud)
-    first = client.post(path + "/tracks", headers=p, json={"external_id": urn})
+    async def fake_search(query):
+        assert query == "Demo"
+        return [
+            {
+                "external_id": video_id,
+                "title": "Demo",
+                "permalink_url": youtube.watch_url(video_id),
+                "embed_url": youtube.embed_url(video_id),
+            }
+        ]
+
+    monkeypatch.setattr(youtube, "lookup", fake_lookup)
+    monkeypatch.setattr(youtube, "search", fake_search)
+    found = client.get(path + "/youtube/search", headers=p, params={"q": "Demo"})
+    assert found.status_code == 200, found.text
+    assert found.json()[0]["external_id"] == video_id
+    first = client.post(path + "/tracks", headers=p, json={"external_id": video_id})
     assert first.status_code == 201, first.text
     tid = first.json()["id"]
-    assert client.post(path + "/tracks", headers=p, json={"external_id": urn}).json()["id"] == tid
+    assert (
+        client.post(path + "/tracks", headers=p, json={"external_id": video_id}).json()["id"] == tid
+    )
+    stored = client.get(path + "/tracks", headers=p).json()[0]
+    assert stored["provider"] == "youtube"
+    assert stored["permalink_url"] == youtube.watch_url(video_id)
     r = client.post(path + "/rounds", headers=h, json={"title": "Round", "track_ids": [tid]})
     assert r.status_code == 201, r.text
     rp = path + "/rounds/" + r.json()["id"]
     assert client.post(rp + "/state/open", headers=h).status_code == 200
     card = client.get(rp + "/cards", headers=p).json()[0]
+    assert card["embed_url"] == youtube.embed_url(video_id)
     vp = rp + "/cards/" + card["id"] + "/vote"
     assert client.get(rp + "/results", headers=p).status_code == 409
     a = client.put(vp, headers=p, json={"value": "like", "version": 0})

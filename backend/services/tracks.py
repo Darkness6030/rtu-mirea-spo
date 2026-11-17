@@ -2,7 +2,7 @@ from uuid import UUID, uuid4
 
 from backend.db import Connection, fetchall, fetchone
 from backend.errors import fail
-from backend.integrations import soundcloud
+from backend.integrations import youtube
 from backend.schemas import TrackData, TrackEdit
 from backend.security import Actor
 from backend.services.events import event, require_open
@@ -11,56 +11,35 @@ from backend.validation import clean
 
 async def search_tracks(eid: UUID, q: str, actor: Actor, conn: Connection):
     await event(conn, eid, actor)
-    # Do not hold the event lock while waiting for SoundCloud.
+    # Do not hold the event lock while waiting for YouTube.
     await conn.commit()
     q = clean(q)
     if not 2 <= len(q) <= 200:
         fail(422, "INVALID_QUERY")
-    result = await soundcloud.request("tracks", {"q": q, "limit": 20})
-    if isinstance(result, dict):
-        result = result.get("collection", [])
-    return [
-        {k: t.get(k) for k in ("urn", "title", "duration", "artwork_url", "permalink_url")}
-        | {"uploader": (t.get("user") or {}).get("username")}
-        for t in result
-    ]
+    return await youtube.search(q)
 
 
 async def add_track(eid: UUID, data: TrackData, actor: Actor, conn: Connection):
-    import re
-    from urllib.parse import quote
-
     require_open(await event(conn, eid, actor))
-    # Do not hold the event lock while waiting for SoundCloud.
+    # Release the event lock during the YouTube request.
     await conn.commit()
-    if not re.fullmatch("soundcloud:tracks:[0-9]+", data.external_id):
-        fail(422, "INVALID_TRACK_ID")
-    t = await soundcloud.request("tracks/" + quote(data.external_id, safe=""))
-    if (
-        not isinstance(t, dict)
-        or t.get("urn") != data.external_id
-        or (not (t.get("title") and t.get("permalink_url")))
-    ):
-        fail(502, "INVALID_SOUNDCLOUD_RESPONSE")
+    t = await youtube.lookup(data.external_id)
     require_open(await event(conn, eid, actor))
     tid = (
         await fetchone(
             conn,
-            """INSERT INTO tracks(id,external_id,title,artist_name,uploader_name,permalink_url,
-           artwork_url,duration_ms) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
+            """INSERT INTO tracks(id,provider,external_id,title,uploader_name,permalink_url,artwork_url)
+           VALUES (%s,'youtube',%s,%s,%s,%s,%s)
            ON CONFLICT(provider,external_id) DO UPDATE SET fetched_at=now(),title=excluded.title,
-           artist_name=excluded.artist_name,uploader_name=excluded.uploader_name,
-           permalink_url=excluded.permalink_url,artwork_url=excluded.artwork_url,
-           duration_ms=excluded.duration_ms RETURNING id""",
+           uploader_name=excluded.uploader_name,
+           permalink_url=excluded.permalink_url,artwork_url=excluded.artwork_url RETURNING id""",
             (
                 uuid4(),
                 data.external_id,
                 t["title"],
-                t.get("metadata_artist"),
-                (t.get("user") or {}).get("username", ""),
-                t["permalink_url"],
+                t["uploader"],
+                youtube.watch_url(data.external_id),
                 t.get("artwork_url"),
-                t.get("duration"),
             ),
         )
     )["id"]
@@ -84,7 +63,9 @@ async def tracks(eid: UUID, actor: Actor, conn: Connection):
     return await fetchall(
         conn,
         """SELECT et.id,et.status,coalesce(et.display_title,t.title) AS title,
-           coalesce(t.artist_name,t.uploader_name) AS artist,t.permalink_url,t.artwork_url
+           coalesce(t.artist_name,t.uploader_name) AS artist,t.permalink_url,t.artwork_url,
+           t.provider,t.external_id,CASE WHEN t.provider='youtube' THEN
+           'https://www.youtube-nocookie.com/embed/' || t.external_id END AS embed_url
            FROM event_tracks et JOIN tracks t ON t.id=et.track_id
            WHERE et.event_id=%s AND (%s OR et.status='active') ORDER BY et.created_at""",
         (eid, actor["role"] == "admin"),

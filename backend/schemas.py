@@ -32,7 +32,7 @@ class RoundData(BaseModel):
 
 
 class TrackData(BaseModel):
-    external_id: str = Field(min_length=1, max_length=160)
+    external_id: str = Field(pattern=r"^[A-Za-z0-9_-]{11}$")
 
 
 class ParticipantEdit(BaseModel):
@@ -53,3 +53,13 @@ class VoteData(BaseModel):
 
 class Exclusion(BaseModel):
     reason: str = Field(min_length=1, max_length=1000)
+
+
+class YouTubeSearchResult(BaseModel):
+    external_id: str
+    title: str
+    uploader: str | None = None
+    duration_ms: int | None = None
+    artwork_url: str | None = None
+    permalink_url: str
+    embed_url: str
