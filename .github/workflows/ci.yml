@@ -28,3 +28,30 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: python -m pytest -q
+
+  compose-smoke:
+    runs-on: ubuntu-latest
+    env:
+      TRACK_VOTE_ADMIN_PASSWORD: ci-local-smoke-password
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up --build --wait --wait-timeout 120
+      - name: Verify Docker startup and database-backed login
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from urllib.request import Request, urlopen
+
+          url = "http://127.0.0.1:8000/api/v1"
+          payload = {"login": "admin", "password": os.environ["TRACK_VOTE_ADMIN_PASSWORD"]}
+          request = Request(url + "/auth/admin", json.dumps(payload).encode(),
+                            {"Content-Type": "application/json"})
+          with urlopen(request, timeout=10) as response:
+              token = json.load(response)["access_token"]
+          request = Request(url + "/events", headers={"Authorization": "Bearer " + token})
+          with urlopen(request, timeout=10) as response:
+              assert json.load(response) == []
+          PY
+      - if: always()
+        run: docker compose down -v
