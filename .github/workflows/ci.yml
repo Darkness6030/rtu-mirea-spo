@@ -55,3 +55,15 @@ jobs:
           PY
       - if: always()
         run: docker compose down -v
+
+  deployment-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh deploy/bootstrap.sh
+      - run: docker compose -f compose.deploy.yaml up --build --wait --wait-timeout 120
+      - run: python3 deploy/smoke.py
+      - if: failure()
+        run: docker compose -f compose.deploy.yaml ps -a
+      - if: always()
+        run: docker compose -f compose.deploy.yaml down -v

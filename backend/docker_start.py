@@ -4,6 +4,7 @@ import os
 import secrets
 import sys
 from pathlib import Path
+from urllib.parse import quote
 from uuid import uuid4
 
 import psycopg
@@ -24,8 +25,23 @@ def jwt_secret() -> str:
     return value
 
 
+def database_url() -> str:
+    password_file = os.environ.get("TRACK_VOTE_DB_PASSWORD_FILE")
+    if password_file:
+        password = quote(Path(password_file).read_text().rstrip("\n"), safe="")
+        return f"postgresql://track_vote_app:{password}@db:5432/track_vote"
+    return os.environ["DATABASE_URL"]
+
+
 def seed_admin() -> None:
-    supplied = os.environ.get("TRACK_VOTE_ADMIN_PASSWORD")
+    password_file = os.environ.get("TRACK_VOTE_ADMIN_PASSWORD_FILE")
+    supplied = (
+        Path(password_file).read_text().rstrip("\n")
+        if password_file
+        else os.environ.get("TRACK_VOTE_ADMIN_PASSWORD")
+    )
+    if password_file and not supplied:
+        raise RuntimeError("The administrator password file is empty")
     if supplied and not 12 <= len(supplied) <= 256:
         raise RuntimeError("TRACK_VOTE_ADMIN_PASSWORD must contain 12 to 256 characters")
     with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
@@ -42,6 +58,7 @@ def seed_admin() -> None:
 
 
 def main() -> None:
+    os.environ["DATABASE_URL"] = database_url()
     os.environ["JWT_SECRET"] = jwt_secret()
     seed_admin()
     os.execv(
