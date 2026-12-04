@@ -5,6 +5,7 @@ def test_flat_search_returns_video_ids_without_downloading(monkeypatch):
     class FakeYoutubeDL:
         def __init__(self, options):
             assert options["extract_flat"] == "in_playlist"
+            assert options["proxy"] == "socks5h://127.0.0.1:1080"
 
         def __enter__(self):
             return self
@@ -23,6 +24,7 @@ def test_flat_search_returns_video_ids_without_downloading(monkeypatch):
                 ]
             }
 
+    monkeypatch.setenv("TRACK_VOTE_YOUTUBE_PROXY", "socks5h://127.0.0.1:1080")
     monkeypatch.setattr(youtube, "YoutubeDL", FakeYoutubeDL)
     assert youtube.search_sync("Demo artist") == [
         {

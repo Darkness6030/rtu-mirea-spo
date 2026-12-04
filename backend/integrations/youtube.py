@@ -1,5 +1,6 @@
 """YouTube search without an API key; playback uses the official embedded player."""
 
+import os
 import re
 from typing import Any
 
@@ -33,6 +34,8 @@ def search_sync(query: str) -> list[dict[str, Any]]:
         "retries": 0,
         "extractor_retries": 0,
     }
+    if proxy := os.environ.get("TRACK_VOTE_YOUTUBE_PROXY"):
+        options["proxy"] = proxy
     with YoutubeDL(options) as downloader:
         info = downloader.extract_info(f"ytsearch{SEARCH_LIMIT}:{query}", download=False)
     result = []
@@ -69,7 +72,9 @@ async def lookup(video_id: str) -> dict[str, Any]:
     if not VIDEO_ID.fullmatch(video_id):
         fail(422, "INVALID_TRACK_ID")
     try:
-        async with httpx.AsyncClient(timeout=5) as client:
+        async with httpx.AsyncClient(
+            timeout=8, proxy=os.environ.get("TRACK_VOTE_YOUTUBE_PROXY") or None
+        ) as client:
             response = await client.get(
                 "https://www.youtube.com/oembed",
                 params={"url": watch_url(video_id), "format": "json"},

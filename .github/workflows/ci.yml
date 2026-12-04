@@ -27,6 +27,8 @@ jobs:
       - run: pip install -r requirements.txt
       - run: ruff check .
       - run: ruff format --check .
+      - run: node --input-type=module --check < frontend/app.js
+      - run: node --input-type=module --check < frontend/api.js
       - run: python -m pytest -q
 
   compose-smoke:

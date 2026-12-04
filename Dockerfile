@@ -9,6 +9,7 @@ RUN pip install --no-cache-dir -r requirements.txt \
     && install -d -o app -g app -m 0700 /app/state
 
 COPY backend/ ./backend/
+COPY frontend/ ./frontend/
 USER app
 
 CMD ["python", "-m", "backend.docker_start"]

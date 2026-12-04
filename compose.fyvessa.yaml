@@ -1,0 +1,13 @@
+name: track-vote-fyvessa
+
+services:
+  db:
+    mem_limit: 384m
+  api:
+    mem_limit: 320m
+    environment:
+      TRACK_VOTE_YOUTUBE_PROXY: "${TRACK_VOTE_YOUTUBE_PROXY:-}"
+    ports:
+      - "127.0.0.1:18443:8000"
+  gateway:
+    profiles: [local-tls]
