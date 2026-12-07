@@ -1,15 +1,21 @@
 from uuid import UUID, uuid4
 
-from backend.db import Connection, fetchall, fetchone, rowcount
+from backend.db import Connection, Row, fetchall, fetchone, rowcount
 from backend.errors import fail
 from backend.schemas import Exclusion, RoundData
 from backend.security import Actor
-from backend.services.events import event, require_open
+from backend.services.events import (
+    deadline_passed,
+    event,
+    require_accepting,
+    require_open,
+    schedule_view,
+)
 from backend.validation import clean
 
 
 async def create_round(eid: UUID, data: RoundData, actor: Actor, conn: Connection):
-    require_open(await event(conn, eid, actor))
+    require_manual_round(await event(conn, eid, actor))
     rid = uuid4()
     row = await fetchone(
         conn,
@@ -40,7 +46,7 @@ async def replace_draft_cards(conn: Connection, eid: UUID, rid: UUID, track_ids:
 
 
 async def edit_round(eid: UUID, rid: UUID, data: RoundData, actor: Actor, conn: Connection):
-    require_open(await event(conn, eid, actor))
+    require_manual_round(await event(conn, eid, actor))
     if (await get_round(conn, eid, rid))["status"] != "draft":
         fail(409, "ROUND_READ_ONLY")
     title = clean(data.title)
@@ -60,7 +66,7 @@ async def get_round(conn: Connection, eid: UUID, rid: UUID):
 
 
 async def round_state(eid: UUID, rid: UUID, target: str, actor: Actor, conn: Connection):
-    require_open(await event(conn, eid, actor))
+    require_manual_round(await event(conn, eid, actor))
     old = (await get_round(conn, eid, rid))["status"]
     if target == old:
         return {"status": old}
@@ -91,14 +97,68 @@ async def round_state(eid: UUID, rid: UUID, target: str, actor: Actor, conn: Con
     return {"status": target}
 
 
-async def rounds(eid: UUID, actor: Actor, conn: Connection):
-    await event(conn, eid, actor)
-    return await fetchall(
+def require_manual_round(item: Row) -> None:
+    require_open(item)
+    if item["submission_deadline"]:
+        fail(409, "VOTING_MANAGED_BY_DEADLINE")
+
+
+async def sync_automatic_round(conn: Connection, item: Row):
+    if not item["submission_deadline"] or item["status"] != "open" or deadline_passed(item):
+        return
+    eid = item["id"]
+    current = await fetchone(
         conn,
-        """SELECT * FROM voting_rounds WHERE event_id=%s AND (%s OR status<>'draft')
-           ORDER BY round_number""",
+        """SELECT id,automatic FROM voting_rounds WHERE event_id=%s AND status='open'""",
+        (eid,),
+    )
+    if current and not current["automatic"]:
+        await conn.execute("UPDATE voting_rounds SET automatic=true WHERE id=%s", (current["id"],))
+    if not current:
+        current = await fetchone(
+            conn,
+            """INSERT INTO voting_rounds(id,event_id,round_number,title,status,opened_at,automatic)
+               SELECT gen_random_uuid(),%s,coalesce(max(round_number),0)+1,
+                      'Голосование','open',clock_timestamp(),true
+               FROM voting_rounds WHERE event_id=%s
+               HAVING EXISTS (SELECT 1 FROM event_tracks WHERE event_id=%s AND status='active')
+               RETURNING id""",
+            (eid, eid, eid),
+        )
+    if current:
+        await conn.execute(
+            """INSERT INTO round_tracks(id,event_id,round_id,event_track_id,position,
+                                        title_snapshot,artist_snapshot)
+               SELECT gen_random_uuid(),et.event_id,%s,et.id,
+                      (SELECT coalesce(max(position),0) FROM round_tracks WHERE round_id=%s)
+                      +row_number() OVER (ORDER BY et.created_at,et.id),
+                      coalesce(et.display_title,t.title),coalesce(t.artist_name,t.uploader_name)
+               FROM event_tracks et JOIN tracks t ON t.id=et.track_id
+               WHERE et.event_id=%s AND et.status='active'
+                 AND NOT EXISTS (SELECT 1 FROM round_tracks rt
+                                 WHERE rt.round_id=%s AND rt.event_track_id=et.id)""",
+            (current["id"], current["id"], eid, current["id"]),
+        )
+
+
+async def rounds(eid: UUID, actor: Actor, conn: Connection):
+    item = await event(conn, eid, actor)
+    await sync_automatic_round(conn, item)
+    rows = await fetchall(
+        conn,
+        """SELECT vr.*, (SELECT count(*) FROM round_tracks rt
+                         WHERE rt.round_id=vr.id AND NOT rt.is_excluded) AS card_count
+           FROM voting_rounds vr WHERE vr.event_id=%s AND (%s OR vr.status<>'draft')
+           ORDER BY vr.round_number""",
         (eid, actor["role"] == "admin"),
     )
+    if deadline_passed(item):
+        cutoff = schedule_view(item)["submission_closes_at"]
+        return [
+            row | {"status": "closed", "closed_at": cutoff} if row["status"] == "open" else row
+            for row in rows
+        ]
+    return rows
 
 
 async def cards(eid: UUID, rid: UUID, actor: Actor, conn: Connection):
@@ -134,9 +194,11 @@ async def excluded_cards(eid: UUID, rid: UUID, actor: Actor, conn: Connection):
 
 
 async def results(eid: UUID, rid: UUID, actor: Actor, conn: Connection):
-    await event(conn, eid, actor)
+    item = await event(conn, eid, actor)
     status = (await get_round(conn, eid, rid))["status"]
-    if status == "draft" or (status != "closed" and actor["role"] != "admin"):
+    if status == "draft" or (
+        status != "closed" and not deadline_passed(item) and actor["role"] != "admin"
+    ):
         fail(409, "RESULTS_NOT_AVAILABLE")
     return await fetchall(
         conn,
@@ -155,7 +217,7 @@ async def results(eid: UUID, rid: UUID, actor: Actor, conn: Connection):
 async def exclude_card(
     eid: UUID, rid: UUID, cid: UUID, data: Exclusion, actor: Actor, conn: Connection
 ):
-    require_open(await event(conn, eid, actor))
+    require_accepting(await event(conn, eid, actor))
     if (await get_round(conn, eid, rid))["status"] != "open":
         fail(409, "ROUND_NOT_OPEN")
     reason = clean(data.reason)

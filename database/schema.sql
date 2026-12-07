@@ -25,10 +25,16 @@ CREATE TABLE events (
  description varchar(2000) NOT NULL DEFAULT '',
  starts_at timestamptz,
  ends_at timestamptz,
+ submission_deadline date,
+ event_date date,
  status varchar(10) NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','open','closed','archived')),
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
- CHECK (ends_at IS NULL OR (starts_at IS NOT NULL AND ends_at > starts_at))
+ CHECK (ends_at IS NULL OR (starts_at IS NOT NULL AND ends_at > starts_at)),
+ CONSTRAINT events_calendar_check CHECK (
+    (submission_deadline IS NULL AND event_date IS NULL)
+    OR (submission_deadline IS NOT NULL AND event_date IS NOT NULL AND event_date >= submission_deadline)
+ )
 );
 CREATE TABLE invite_links (
  id uuid PRIMARY KEY,
@@ -114,6 +120,7 @@ CREATE TABLE voting_rounds (
  round_number integer NOT NULL CHECK (round_number > 0),
  title varchar(120) NOT NULL CHECK (length(btrim(title)) > 0),
  status varchar(10) NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','open','closed')),
+ automatic boolean NOT NULL DEFAULT false,
  created_at timestamptz NOT NULL DEFAULT now(),
  opened_at timestamptz,
  closed_at timestamptz,
@@ -124,6 +131,7 @@ CREATE TABLE voting_rounds (
  OR (status = 'closed' AND opened_at IS NOT NULL AND closed_at IS NOT NULL AND closed_at >= opened_at))
 );
 CREATE UNIQUE INDEX one_open_round_per_event ON voting_rounds(event_id) WHERE status = 'open';
+CREATE UNIQUE INDEX one_automatic_round_per_event ON voting_rounds(event_id) WHERE automatic;
 CREATE TABLE round_tracks (
  id uuid PRIMARY KEY,
  event_id uuid NOT NULL,

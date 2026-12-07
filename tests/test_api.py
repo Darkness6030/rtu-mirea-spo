@@ -412,3 +412,83 @@ def test_labeled_invite_audit_and_session_recovery(client):
         ("participant.recover", "New device"),
         ("participant.recover", "Second device"),
     ]
+
+
+def test_calendar_automatic_voting_until_moscow_midnight(client, monkeypatch):
+    from datetime import UTC, datetime
+
+    from backend.services import events
+
+    class TestClock(datetime):
+        instant = datetime(2032, 4, 9, 20, 59, tzinfo=UTC)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.instant.astimezone(tz)
+
+    monkeypatch.setattr(events, "datetime", TestClock)
+    owner = auth(client)
+    schedule = {"title": "Session", "submission_deadline": "2032-04-10", "event_date": "2032-04-10"}
+    assert (
+        client.post(
+            P + "/events", headers=owner, json=schedule | {"event_date": "2032-04-09"}
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(P + "/events", headers=owner, json=schedule | {"event_date": None}).status_code
+        == 422
+    )
+    response = client.post(P + "/events", headers=owner, json=schedule)
+    assert response.status_code == 201
+    result = response.json()
+    assert result["status"] == "open"
+    assert result["submission_closes_at"] == "2032-04-10T00:00:00+03:00"
+    assert result["starts_at"] is None
+    path = P + "/events/" + result["id"]
+    guest, _, _ = join_guest(client, owner, path)
+    assert client.get(path + "/rounds", headers=guest).json() == []
+    assert client.post(path + "/state/closed", headers=owner).status_code == 409
+
+    async def lookup(external_id):
+        return {"title": external_id, "uploader": "Artist"}
+
+    monkeypatch.setattr(youtube, "lookup", lookup)
+    for video_id in ("aaaaaaaaaaa", "bbbbbbbbbbb"):
+        assert (
+            client.post(path + "/tracks", headers=guest, json={"external_id": video_id}).status_code
+            == 201
+        )
+    rounds = client.get(path + "/rounds", headers=guest).json()
+    assert len(rounds) == 1 and rounds[0]["automatic"]
+    route = path + "/rounds/" + rounds[0]["id"]
+    cards = client.get(route + "/cards", headers=guest).json()
+    assert [card["external_id"] for card in cards] == ["aaaaaaaaaaa", "bbbbbbbbbbb"]
+    vote = route + "/cards/" + cards[0]["id"] + "/vote"
+    assert client.put(vote, headers=guest, json={"value": "like"}).status_code == 200
+    assert client.get(route + "/results", headers=guest).status_code == 409
+    assert client.post(route + "/state/closed", headers=owner).status_code == 409
+
+    TestClock.instant = datetime(2032, 4, 9, 21, 0, tzinfo=UTC)
+    assert client.get(path, headers=guest).json()["submission_closed"]
+    assert client.put(vote, headers=guest, json={"value": "dislike", "version": 1}).json() == {
+        "error": {"code": "SUBMISSION_DEADLINE_PASSED"},
+    }
+    assert (
+        client.post(
+            path + "/tracks", headers=guest, json={"external_id": "ccccccccccc"}
+        ).status_code
+        == 409
+    )
+    assert (
+        client.put(
+            path,
+            headers=owner,
+            json=schedule | {"submission_deadline": "2032-04-11", "event_date": "2032-04-11"},
+        ).status_code
+        == 409
+    )
+    assert client.get(path + "/rounds", headers=guest).json()[0]["status"] == "closed"
+    scores = client.get(route + "/results", headers=guest)
+    assert scores.status_code == 200
+    assert scores.json()[0]["score"] == 1

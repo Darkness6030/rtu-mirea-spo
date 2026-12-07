@@ -98,3 +98,18 @@ docker compose -f compose.deploy.yaml exec -T db \
 добавьте внешний HTTPS-мониторинг и проверку метрик хоста. Отказоустойчивый вариант
 требует как минимум внешнего хранилища резервных копий и отдельного отказоустойчивого
 PostgreSQL. Этот стенд рассчитан на один узел.
+
+### Миграция календаря для существующей базы
+
+Перед запуском новой версии примените `database/migration_event_calendar.sql`
+от имени владельца базы. Скрипт можно выполнить повторно. Он добавляет
+календарные поля и признак автоматического раунда, сохраняя прежние записи.
+
+```sh
+docker compose -f compose.deploy.yaml exec -T db \
+  psql -v ON_ERROR_STOP=1 -U track_vote_owner -d track_vote \
+  < database/migration_event_calendar.sql
+```
+
+Используйте обычный набор Compose-файлов вашего стенда. Новая база получает
+те же поля из `database/schema.sql`.

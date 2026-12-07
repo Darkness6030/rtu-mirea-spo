@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
@@ -15,6 +15,8 @@ class EventData(BaseModel):
     description: str = Field(default="", max_length=2000)
     starts_at: datetime | None = None
     ends_at: datetime | None = None
+    submission_deadline: date | None = None
+    event_date: date | None = None
 
 
 class InviteData(BaseModel):

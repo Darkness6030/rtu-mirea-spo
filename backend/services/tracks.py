@@ -5,7 +5,8 @@ from backend.errors import fail
 from backend.integrations import youtube
 from backend.schemas import TrackData, TrackEdit
 from backend.security import Actor
-from backend.services.events import event, require_open
+from backend.services.events import event, require_accepting
+from backend.services.rounds import sync_automatic_round
 from backend.validation import clean
 
 
@@ -20,11 +21,12 @@ async def search_tracks(eid: UUID, q: str, actor: Actor, conn: Connection, page:
 
 
 async def add_track(eid: UUID, data: TrackData, actor: Actor, conn: Connection):
-    require_open(await event(conn, eid, actor))
+    require_accepting(await event(conn, eid, actor))
     # Release the event lock during the YouTube request.
     await conn.commit()
     t = await youtube.lookup(data.external_id)
-    require_open(await event(conn, eid, actor))
+    item = await event(conn, eid, actor)
+    require_accepting(item)
     tid = (
         await fetchone(
             conn,
@@ -43,7 +45,7 @@ async def add_track(eid: UUID, data: TrackData, actor: Actor, conn: Connection):
             ),
         )
     )["id"]
-    return await fetchone(
+    track = await fetchone(
         conn,
         """INSERT INTO event_tracks(id,event_id,track_id,added_by_participant_id,added_by_admin_id)
            VALUES (%s,%s,%s,%s,%s) ON CONFLICT(event_id,track_id)
@@ -56,6 +58,9 @@ async def add_track(eid: UUID, data: TrackData, actor: Actor, conn: Connection):
             actor["id"] if actor["role"] == "admin" else None,
         ),
     )
+    await sync_automatic_round(conn, item)
+    require_accepting(item)
+    return track
 
 
 async def tracks(eid: UUID, actor: Actor, conn: Connection):
@@ -78,7 +83,7 @@ async def tracks(eid: UUID, actor: Actor, conn: Connection):
 
 
 async def edit_track(eid: UUID, tid: UUID, data: TrackEdit, actor: Actor, conn: Connection):
-    require_open(await event(conn, eid, actor))
+    require_accepting(await event(conn, eid, actor))
     row = await fetchone(
         conn,
         """UPDATE event_tracks SET display_title=%s,status=%s,updated_at=now()
@@ -98,7 +103,7 @@ async def edit_track(eid: UUID, tid: UUID, data: TrackEdit, actor: Actor, conn: 
 async def hide_own_track(eid: UUID, tid: UUID, actor: Actor, conn: Connection):
     if actor["role"] != "participant":
         fail(403, "PARTICIPANT_REQUIRED")
-    require_open(await event(conn, eid, actor))
+    require_accepting(await event(conn, eid, actor))
     own = await fetchone(
         conn,
         """SELECT id FROM event_tracks

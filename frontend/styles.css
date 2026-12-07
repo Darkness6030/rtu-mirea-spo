@@ -317,26 +317,49 @@ input[type="checkbox"] {
   min-width: 0;
 }
 
-#status:empty {
-  position: absolute;
-  width: 1px;
-  height: 1px;
+#progress {
+  position: fixed;
+  z-index: 4;
+  inset: 0 0 auto;
+  height: 3px;
   overflow: hidden;
-  clip-path: inset(50%);
+  pointer-events: none;
+}
+
+#progress[data-visible]::before {
+  content: "";
+  display: block;
+  width: 30%;
+  height: 100%;
+  background: var(--accent);
+  animation: loading-bar 1.2s ease-in-out infinite;
+}
+
+@keyframes loading-bar {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(335%); }
+}
+
+#status {
+  position: fixed;
+  z-index: 3;
+  right: max(1rem, var(--gutter));
+  bottom: max(1rem, env(safe-area-inset-bottom));
+  width: max-content;
+  max-width: min(27rem, calc(100vw - 2rem));
+  pointer-events: none;
+  overflow-wrap: anywhere;
 }
 
 #status:not(:empty) {
-  width: fit-content;
-  max-width: 100%;
-  margin-bottom: 1.1rem;
-  padding: .68rem .92rem;
+  padding: .55rem .8rem;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--surface-raised);
   color: var(--text);
   font-size: .9375rem;
-  font-weight: 585;
-  overflow-wrap: anywhere;
+  font-weight: 560;
+  box-shadow: 0 4px 16px #0005;
 }
 
 #status.status-success {
@@ -351,8 +374,42 @@ input[type="checkbox"] {
   color: var(--danger);
 }
 
-#status.status-pending {
-  color: var(--muted);
+[aria-busy="true"]:disabled, form[aria-busy="true"] :disabled {
+  opacity: 1;
+}
+
+button[data-pending] {
+  position: relative;
+  color: transparent;
+}
+
+button[data-pending]::after {
+  content: "";
+  position: absolute;
+  width: 1rem;
+  height: 1rem;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  color: var(--accent-ink);
+  animation: loading-spin .7s linear infinite;
+}
+
+button.alt[data-pending]::after {
+  color: var(--text);
+}
+
+@keyframes loading-spin {
+  to { transform: rotate(360deg); }
+}
+
+.event-dates {
+  gap: .16rem;
+}
+
+.route-loading {
+  min-height: 11rem;
+  align-content: center;
 }
 
 .dashboard {
@@ -737,5 +794,14 @@ button.button-danger {
 @media (prefers-reduced-motion: reduce) {
   button, .button {
     transition: none;
+  }
+
+  #progress[data-visible]::before {
+    width: 100%;
+    animation: none;
+  }
+
+  button[data-pending]::after {
+    animation: none;
   }
 }

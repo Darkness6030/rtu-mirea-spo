@@ -6,7 +6,7 @@ from backend.db import Connection, fetchall, fetchone
 from backend.errors import fail
 from backend.schemas import VoteData
 from backend.security import Actor
-from backend.services.events import event, require_open
+from backend.services.events import event, require_accepting
 from backend.services.rounds import get_round
 from backend.validation import clean
 
@@ -14,7 +14,7 @@ from backend.validation import clean
 async def record_vote(
     conn: Connection, eid: UUID, rid: UUID, cid: UUID, pid: UUID, data, actor: Actor
 ):
-    require_open(await event(conn, eid, actor))
+    require_accepting(await event(conn, eid, actor))
     if (await get_round(conn, eid, rid))["status"] != "open":
         fail(409, "ROUND_NOT_OPEN")
     if not await fetchone(
@@ -112,7 +112,7 @@ async def list_votes(eid: UUID, rid: UUID, actor: Actor, conn: Connection):
 
 
 async def bulk_void(eid: UUID, rid: UUID, pid: UUID, reason: str, actor: Actor, conn: Connection):
-    require_open(await event(conn, eid, actor))
+    require_accepting(await event(conn, eid, actor))
     if (await get_round(conn, eid, rid))["status"] != "open":
         fail(409, "ROUND_NOT_OPEN")
     person = await fetchone(

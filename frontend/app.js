@@ -3,6 +3,7 @@ import { api } from "./api.js";
 const app = document.querySelector("#app");
 const account = document.querySelector("#account");
 const statusLine = document.querySelector("#status");
+const progress = document.querySelector("#progress");
 const key = "track-vote.session";
 const labels = { open:"Открыто", draft:"Черновик", closed:"Завершено", archived:"Архив", active:"Активен", blocked:"Заблокирован", hidden:"Скрыт" };
 const eventState = { draft:["open", "Открыть мероприятие"], open:["closed", "Завершить мероприятие"], closed:["archived", "Архивировать"] };
@@ -38,13 +39,51 @@ let searchController;
 let searchTimer;
 let feedbackGeneration = 0;
 let invitationGeneration = 0;
+let noticeTimer;
+let deadlineTimer;
+let checkingCards = false;
 
 function say(text = "", kind = "success") {
-  statusLine.classList.toggle("error", kind === "error");
-  for (const type of ["success","error","pending"]) {
-    statusLine.classList.toggle(`status-${type}`, type === kind && Boolean(text));
-  }
+  clearTimeout(noticeTimer);
+  statusLine.className = text ? `status-${kind}` : "";
   statusLine.textContent = text;
+  if (text) noticeTimer = setTimeout(() => say(), kind === "error" ? 8500 : 3200);
+}
+
+function accepting(event) {
+  return event.status === "open" && !event.submission_closed &&
+    (!event.submission_closes_at || Date.parse(event.submission_closes_at) > Date.now());
+}
+
+function scheduleRefresh(event) {
+  clearTimeout(deadlineTimer);
+  const cutoff = Date.parse(event.submission_closes_at);
+  if (!accepting(event) || !Number.isFinite(cutoff)) return;
+  deadlineTimer = setTimeout(() => {
+    if (state.current?.id !== event.id) return;
+    if (Date.now() < cutoff) scheduleRefresh(event);
+    else void action(null, () => loadEvent(event.id));
+  }, Math.min(Math.max(100, cutoff - Date.now() + 10), 2_147_483_647));
+}
+
+async function checkNewTracks() {
+  const event = state.current;
+  if (checkingCards || document.hidden || !event?.submission_deadline ||
+      !accepting(event) || state.tab !== "rounds") return;
+  checkingCards = true;
+  try {
+    const rounds = await request(`/events/${event.id}/rounds`);
+    const currentRound = event.rounds.find(round => round.status === "open");
+    const latestRound = rounds.find(round => round.status === "open");
+    if (state.current === event && state.tab === "rounds" &&
+        (latestRound?.id !== currentRound?.id || latestRound?.card_count !== currentRound?.card_count)) {
+      await loadEvent(event.id);
+    }
+  } catch {
+    // The existing screen remains usable. A manual refresh reports connection errors.
+  } finally {
+    checkingCards = false;
+  }
 }
 
 function controlKey(node) {
@@ -99,10 +138,17 @@ async function action(control, work, {authenticated = Boolean(state.session)} = 
   const focusKey = previousFocus && controlKey(previousFocus);
   const controls = control?.matches("form") ? Array.from(control.elements) : control ? [control] : [];
   const previous = controls.map(item => item.disabled);
+  if (control?.getAttribute("aria-busy") === "true") return;
+  const trigger = control?.matches("form") ? control.querySelector("button[type=submit]") :
+    control?.matches("button") ? control : null;
   control?.setAttribute("aria-busy", "true");
   for (const item of controls) item.disabled = true;
   const feedback = ++feedbackGeneration;
-  say("Загрузка…", "pending");
+  progress.removeAttribute("data-visible");
+  const pending = setTimeout(() => {
+    trigger?.setAttribute("data-pending", "");
+    if (feedback === feedbackGeneration) progress.setAttribute("data-visible", "");
+  }, 180);
   try {
     const message = await work();
     if (feedback === feedbackGeneration) say(message ?? "");
@@ -117,6 +163,9 @@ async function action(control, work, {authenticated = Boolean(state.session)} = 
     }
     if (feedback === feedbackGeneration) say(error.message, "error");
   } finally {
+    clearTimeout(pending);
+    trigger?.removeAttribute("data-pending");
+    if (feedback === feedbackGeneration) progress.removeAttribute("data-visible");
     controls.forEach((item, index) => { item.disabled = previous[index]; });
     control?.removeAttribute("aria-busy");
     if (feedback === feedbackGeneration) restoreFocus(previousFocus, focusKey, true);
@@ -177,6 +226,7 @@ function line(...contents) { return el("li", {class:"line toolbar"}, contents); 
 function clearEvent() {
   state.skippedCard = null;
   clearTimeout(searchTimer);
+  clearTimeout(deadlineTimer);
   searchController?.abort();
   state.eventGeneration++;
   state.roundGeneration++;
@@ -209,54 +259,49 @@ async function refreshEvents() {
 }
 
 async function loadEvent(id = state.eid) {
-  if (!state.session) return;
-  const change = id !== state.eid;
-  if (change) clearEvent();
+  const active = state.session;
+  if (!active) return;
+  if (!id) { render(); return; }
+  const generation = ++state.eventGeneration;
+  const base = `/events/${id}`;
+  const admin = isAdmin();
+  const [detail, tracks, rounds, invites, participants, profile] = await Promise.all([
+    request(base), request(`${base}/tracks`), request(`${base}/rounds`),
+    admin ? request(`${base}/invites`) : [],
+    admin ? request(`${base}/participants`) : [],
+    admin ? null : request(`${base}/profile`)
+  ]);
+  if (generation !== state.eventGeneration || state.session !== active) return;
+  if (state.current && id !== state.eid) clearEvent();
   state.eid = id;
   state.session.eventId = id;
   sessionStorage.setItem(key, JSON.stringify(state.session));
-  if (!id) { render(); return; }
-  const generation = ++state.eventGeneration;
-  if (change) render();
-  const [detail, tracks, rounds, invites, participants, profile] = await Promise.all([
-    request(path()), request(path("/tracks")), request(path("/rounds")),
-    isAdmin() ? request(path("/invites")) : [],
-    isAdmin() ? request(path("/participants")) : [],
-    isAdmin() ? null : request(path("/profile"))
-  ]);
-  if (generation !== state.eventGeneration || id !== state.eid || !state.session) return;
   state.current = { ...detail, tracks, rounds, invites, participants, profile };
-  state.roundId = rounds.some(round => round.id === state.roundId) ? state.roundId :
-    rounds.find(round => round.status === "open")?.id ?? rounds.at(-1)?.id ?? null;
-  if (state.tab === "rounds") await loadRound(state.roundId);
-  else render();
+  scheduleRefresh(detail);
+  const roundId = rounds.some(round => round.id === state.roundId) ? state.roundId :
+    rounds.find(round => round.status === "open")?.id ?? rounds.findLast(round => round.status !== "draft")?.id ??
+    rounds.at(-1)?.id ?? null;
+  if (state.tab === "rounds") await loadRound(roundId);
+  else {
+    state.roundId = roundId;
+    render();
+  }
 }
 
 async function loadRound(id) {
   const generation = ++state.roundGeneration;
   const eid = state.eid;
-  if (state.roundId !== id) state.skippedCard = null;
-  state.roundId = id;
-  state.playing = null;
   const round = state.current?.rounds.find(item => item.id === id);
-  state.cards = [];
-  state.results = [];
-  state.excluded = [];
-  state.votes = [];
-  if (round) {
-    const [cards, results, excluded, votes] = await Promise.all([
-      request(path(`/rounds/${id}/cards`)),
-      round.status === "closed" || (round.status === "open" && isAdmin())
-        ? request(path(`/rounds/${id}/results`)) : [],
-      isAdmin() && round.status !== "draft" ? request(path(`/rounds/${id}/excluded`)) : [],
-      isAdmin() && round.status === "open" ? request(path(`/rounds/${id}/votes`)) : []
-    ]);
-    if (generation !== state.roundGeneration || eid !== state.eid || id !== state.roundId || !state.session) return;
-    state.cards = cards;
-    state.results = results;
-    state.excluded = excluded;
-    state.votes = votes;
-  }
+  const [cards, results, excluded, votes] = round ? await Promise.all([
+    request(path(`/rounds/${id}/cards`)),
+    round.status === "closed" || (round.status === "open" && isAdmin())
+      ? request(path(`/rounds/${id}/results`)) : [],
+    isAdmin() && round.status !== "draft" ? request(path(`/rounds/${id}/excluded`)) : [],
+    isAdmin() && round.status === "open" ? request(path(`/rounds/${id}/votes`)) : []
+  ]) : [[], [], [], []];
+  if (generation !== state.roundGeneration || eid !== state.eid || !state.session) return;
+  if (state.roundId !== id) state.skippedCard = null;
+  Object.assign(state, {roundId:id, playing:null, cards, results, excluded, votes});
   render();
 }
 
@@ -346,20 +391,29 @@ function joinView() {
     }, {alt:true})));
 }
 
+const displayDate = new Intl.DateTimeFormat("ru-RU", {
+  day:"numeric", month:"long", year:"numeric", timeZone:"UTC"
+});
+
 function eventFields(event) {
   return [
     field("Название", "title", {required:true, maxlength:120, value:event?.title}),
-    field("Описание", "description", {maxlength:2000, value:event?.description}, "textarea"),
     el("div", {class:"form-row"},
-      field("Начало", "starts", {type:"datetime-local", value:dateValue(event?.starts_at)}),
-      field("Окончание", "ends", {type:"datetime-local", value:dateValue(event?.ends_at)}))
+      field("Окончание приёма треков", "deadline", {
+        type:"date", required:true, value:event?.submission_deadline, readonly:event?.submission_closed
+      }),
+      field("Дата мероприятия", "event-date", {type:"date", required:true, value:event?.event_date})),
+    el("p", {class:"meta"}, "Приём и голосование закроются в 00:00 МСК в указанную дату.")
   ];
 }
 
-function eventPayload(values) {
+function eventPayload(values, event) {
+  const deadline = values.get("deadline");
+  const eventDate = values.get("event-date");
+  if (eventDate < deadline) throw new Error("Дата мероприятия должна быть в день окончания приёма или позже.");
   return {
-    title:String(values.get("title")).trim(), description:String(values.get("description")).trim(),
-    starts_at:readDate(values, "starts"), ends_at:readDate(values, "ends")
+    title:String(values.get("title")).trim(), description:event?.description ?? "",
+    submission_deadline:deadline, event_date:eventDate
   };
 }
 
@@ -370,7 +424,7 @@ function newEvent() {
     el("summary", {"data-focus":"new-event"}, "Новое мероприятие"),
     form([
     ...eventFields(),
-    submit("Создать черновик")
+    submit("Создать мероприятие")
   ], async values => {
     const created = await request("/events", "POST", eventPayload(values));
     await refreshEvents();
@@ -384,15 +438,16 @@ function eventList() {
     button(event.title, ev => action(ev.currentTarget, () => loadEvent(event.id)), {
       alt:true, class:"alt choice event-option", "data-focus":`event:${event.id}`,
       "aria-current":event.id === state.eid ? "true" : null
-    }), pill(event.status)));
+    }), event.submission_closed && event.status === "open" ?
+      el("small", {class:"meta"}, "Приём закрыт") : pill(event.status)));
   return el("aside", {class:"stack event-picker", "aria-label":"Управление мероприятиями"},
+    newEvent(),
     panel("Мероприятия", state.current &&
       el("a", {class:"event-jump", href:"#event-heading", onclick:event => {
         event.preventDefault();
         app.querySelector("#event-heading")?.focus();
       }}, "К выбранному мероприятию"),
-      ul(list, "Создайте первое мероприятие.")),
-    newEvent());
+      ul(list, "Создайте первое мероприятие.")));
 }
 
 function selectTab(name) {
@@ -403,7 +458,7 @@ function selectTab(name) {
     }
     state.tab = name;
     state.playing = null;
-    if (name === "rounds") await loadRound(state.roundId);
+    if (name === "rounds") await loadEvent();
     else { state.roundGeneration++; render(); }
   });
 }
@@ -418,14 +473,14 @@ function dashboard() {
 }
 
 function eventView(event) {
-  const change = isAdmin() && eventState[event.status];
-  const tabs = [["tracks","Треки"], ["rounds","Раунды"]];
+  const change = isAdmin() && (!event.submission_deadline || !accepting(event)) && eventState[event.status];
+  const tabs = [["tracks","Треки"], ["rounds",event.submission_deadline ? "Голосование" : "Раунды"]];
   if (isAdmin()) tabs.push(["people","Приглашения и гости"]);
   else tabs.push(["profile","Мой профиль"]);
   const edit = isAdmin() && ["open","draft"].includes(event.status) &&
     disclosure("Редактировать мероприятие", form([...eventFields(event), submit("Сохранить мероприятие")],
       async values => {
-        await request(path(), "PUT", eventPayload(values));
+        await request(path(), "PUT", eventPayload(values, event));
         await refresh();
         return "Мероприятие обновлено.";
       }, {id:`edit-event:${event.id}`}), `edit-event:${event.id}`);
@@ -434,9 +489,10 @@ function eventView(event) {
       el("div", {class:"row"}, pill(event.status), button("Обновить", ev => action(ev.currentTarget, refresh), {alt:true})),
       el("h1", {class:"event-name", id:"event-heading", tabindex:"-1"}, event.title),
       event.description && el("p", {}, event.description),
-      event.starts_at && el("p", {class:"meta"},
-        `Начало ${new Date(event.starts_at).toLocaleString("ru-RU")}`,
-        event.ends_at && ` · окончание ${new Date(event.ends_at).toLocaleString("ru-RU")}`),
+      event.submission_deadline && el("div", {class:"event-dates stack"},
+        el("p", {class:"meta"}, accepting(event) ? "Приём и голосование до " : "Приём и голосование завершены · ",
+          displayDate.format(new Date(event.submission_deadline)), accepting(event) ? ", 00:00 МСК" : ""),
+        el("p", {class:"meta"}, `Мероприятие ${displayDate.format(new Date(event.event_date))}`)),
       change && el("div", {class:"row"}, button(change[1], ev => action(ev.currentTarget, async () => {
         await request(path(`/state/${change[0]}`), "POST");
         await refresh();
@@ -492,7 +548,7 @@ async function addTrack(id) {
 
 function trackName(track) { return track.display_title ?? track.title ?? "Трек"; }
 function trackSettings(event, track) {
-  if (!isAdmin() || event.status !== "open") return null;
+  if (!isAdmin() || !accepting(event)) return null;
   const id = `track-title:${track.id}`;
   return disclosure("Изменить подпись", form([
     field("Локальная подпись", "title", {maxlength:200, value:track.display_title, placeholder:track.title}),
@@ -557,7 +613,7 @@ function tracksView(event) {
       el("span", {class:"meta"}, `Страница ${state.searchPage}`),
       state.searchPage < 5 && state.matches.length === 10 && button("Следующая страница", ev =>
         action(ev.currentTarget, () => searchMusic(state.query, state.searchPage + 1)), {alt:true})));
-  const search = event.status === "open" && panel("Поиск YouTube",
+  const search = accepting(event) && panel("Поиск YouTube",
     form([
       field("Название или исполнитель", "q", {
         required:true, minlength:2, maxlength:200, value:state.query, enterkeyhint:"search",
@@ -581,17 +637,19 @@ function tracksView(event) {
       }), submit("Добавить по ссылке")],
       values => addTrack(videoId(String(values.get("video")).trim())), {id:`add-track:${event.id}`})));
 
-  return el("div", {class:"stack"}, search, panel("Предложенные треки", ul(event.tracks.map(track => line(
+  return el("div", {class:"stack"}, search,
+    event.submission_closed && empty("Приём треков закрыт. Итог доступен во вкладке «Голосование»."),
+    panel("Предложенные треки", ul(event.tracks.map(track => line(
     el("span", {class:"track-title"}, trackName(track), track.status === "hidden" &&
       el("small", {class:"meta"}, " · скрыт"),
       track.suggested_by && el("small", {class:"meta"}, ` · предложил: ${track.suggested_by}`)),
     el("div", {class:"row"}, safeTrackLink(track.permalink_url),
-      isAdmin() && event.status === "open" && button(track.status === "hidden" ? "Показать" : "Скрыть",
+      isAdmin() && accepting(event) && button(track.status === "hidden" ? "Показать" : "Скрыть",
         ev => action(ev.currentTarget, async () => {
           await request(path(`/tracks/${track.id}`), "PUT", {display_title:track.display_title, status:track.status === "hidden" ? "active" : "hidden"});
           await loadEvent();
         }), {alt:true, "data-focus":`track-toggle:${track.id}` }),
-      !isAdmin() && event.status === "open" && track.can_hide &&
+      !isAdmin() && accepting(event) && track.can_hide &&
         button("Скрыть своё предложение", ev => action(ev.currentTarget, async () => {
           await request(path(`/tracks/${track.id}/hide`), "POST");
           await loadEvent();
@@ -793,26 +851,29 @@ function roundsView(event) {
     `Раунд ${item.round_number} · ${item.title}`, ev => action(ev.currentTarget, () => loadRound(item.id)),
     {alt:true, class:"alt choice", "aria-current":round?.id === item.id ? "true" : null}
   )));
-  const change = isAdmin() && event.status === "open" && roundState[round?.status];
+  const change = isAdmin() && !event.submission_deadline && accepting(event) && roundState[round?.status];
   return el("div", {class:"stack"},
+    (!event.submission_deadline || event.rounds.length > 1) &&
     panel("Раунды", event.rounds.length ? links : empty("Раундов пока нет."),
       round && el("div", {class:"row"}, pill(round.status),
         change && button(change[1], ev => action(ev.currentTarget, async () => {
           await request(path(`/rounds/${round.id}/state/${change[0]}`), "POST");
           await loadEvent();
         })))),
-    isAdmin() && event.status === "open" && (round?.status === "draft"
+    isAdmin() && !event.submission_deadline && accepting(event) && (round?.status === "draft"
       ? panel("Редактировать черновик раунда", roundForm(event.tracks, round),
           disclosure("Создать другой раунд", roundForm(event.tracks), `another-round:${round.id}`))
       : panel("Новый раунд", roundForm(event.tracks))),
-    !isAdmin() && !event.rounds.some(item => item.status === "open") && event.status === "open" &&
-      empty("Ожидаем, когда организатор откроет раунд."),
-    isAdmin() && round?.status === "open" && event.status === "open" && voteModeration(event, round),
+    event.submission_deadline && !round && panel("Голосование", empty(
+      accepting(event) ? "Голосование начнётся с первого добавленного трека." : "Приём закрыт. Треки не добавлены.")),
+    !event.submission_deadline && !isAdmin() && !event.rounds.some(item => item.status === "open") &&
+      event.status === "open" && empty("Ожидаем, когда организатор откроет раунд."),
+    isAdmin() && round?.status === "open" && accepting(event) && voteModeration(event, round),
     isAdmin() && state.excluded.length > 0 && panel("История исключений",
       ul(state.excluded.map(card => line(el("div", {}, el("strong", {}, card.title),
         el("p", {class:"meta"}, card.exclusion_reason),
         el("p", {class:"meta"}, new Date(card.excluded_at).toLocaleString("ru-RU"))))), "")),
-    round && cardsView(round, event.status),
+    round && cardsView(round, accepting(event) ? "open" : "closed"),
     round && (round.status === "closed" || (round.status === "open" && isAdmin())) &&
       panel("Рейтинг", ul(state.results.map((result, index) => line(
         el("span", {}, el("span", {class:"rank"}, `${index+1}. `), result.title,
@@ -831,7 +892,8 @@ async function vote(round, card, value) {
     if (error.status === 409) await loadEvent();
     throw error;
   }
-  await loadRound(round.id);
+  if (state.current?.submission_closes_at && !accepting(state.current)) await loadEvent();
+  else await loadRound(round.id);
   return value === "void" ? "Оценка отменена." : "Голос учтён.";
 }
 
@@ -955,7 +1017,7 @@ function render() {
   if (newDisclosure && oldDisclosure) {
     if (newDisclosure.dataset.event === oldDisclosure.dataset.event) {
       newDisclosure.open = oldDisclosure.open;
-    } else if (oldDisclosure.open && (saved.get("new-event:title") || saved.get("new-event:description"))) {
+    } else if (oldDisclosure.open && (saved.get("new-event:title") || saved.get("new-event:deadline") || saved.get("new-event:event-date"))) {
       newDisclosure.open = true;
     }
   }
@@ -969,31 +1031,45 @@ function render() {
 }
 
 function openLocationInvitation() {
-  const recovery = new URLSearchParams(location.hash.slice(1)).get("recover");
-  if (recovery) {
-    history.replaceState(null, "", "/");
-    void action(null, async () => {
+  const params = new URLSearchParams(location.hash.slice(1));
+  const recovery = params.get("recover");
+  const token = params.get("invite") ?? new URLSearchParams(location.search).get("invite");
+  if (!(recovery || token)) return false;
+  if (recovery || location.search) {
+    history.replaceState(null, "", recovery ? "/" : `/#invite=${encodeURIComponent(token)}`);
+  }
+  if (!state.session && !state.invite) {
+    app.replaceChildren(el("section", {class:"hero panel route-loading", "aria-busy":"true"},
+      el("h1", {}, recovery ? "Восстановление доступа" : "Приглашение Track Vote")));
+  }
+  void action(null, async () => {
+    try {
+      if (!recovery) return await openInvite(token);
       const data = await post("/auth/recover", {token:recovery});
       session({role:"participant", token:data.access_token, eventId:data.event_id});
       await refresh();
       return "Доступ восстановлен.";
-    }, {authenticated:false});
-    return true;
-  }
-  const token = new URLSearchParams(location.hash.slice(1)).get("invite") ??
-    new URLSearchParams(location.search).get("invite");
-  if (!token) return false;
-  // Normalize older query links without triggering another hashchange.
-  if (location.search) history.replaceState(null, "", `/#invite=${encodeURIComponent(token)}`);
-  void action(null, () => openInvite(token), {authenticated:false});
+    } catch (error) {
+      render();
+      throw error;
+    }
+  }, {authenticated:false});
   return true;
 }
 
-render();
-if (!openLocationInvitation() && state.session) {
-  state.eid = state.session.eventId ?? null;
-  void action(null, refresh);
+if (!openLocationInvitation()) {
+  if (state.session) state.eid = state.session.eventId ?? null;
+  render();
+  if (state.session) void action(null, refresh);
 }
+document.addEventListener("visibilitychange", () => {
+  const current = state.current;
+  if (!document.hidden && current && !current.submission_closed &&
+      Date.parse(current.submission_closes_at) <= Date.now()) {
+    void action(null, () => loadEvent(current.id));
+  }
+});
+setInterval(checkNewTracks, 15000);
 window.addEventListener("hashchange", () => {
   if (openLocationInvitation()) return;
   invitationGeneration++;
