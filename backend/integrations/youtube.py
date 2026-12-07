@@ -7,6 +7,8 @@ from typing import Any
 import httpx
 from anyio import CapacityLimiter, to_thread
 from yt_dlp import YoutubeDL
+from yt_dlp.networking.exceptions import HTTPError as YouTubeHTTPError
+from yt_dlp.networking.exceptions import TransportError
 from yt_dlp.utils import DownloadError
 
 from backend.errors import fail
@@ -24,7 +26,7 @@ def embed_url(video_id: str) -> str:
     return f"https://www.youtube-nocookie.com/embed/{video_id}"
 
 
-def search_sync(query: str) -> list[dict[str, Any]]:
+def search_sync(query: str, page: int = 1) -> list[dict[str, Any]]:
     options = {
         "extract_flat": "in_playlist",
         "quiet": True,
@@ -37,9 +39,10 @@ def search_sync(query: str) -> list[dict[str, Any]]:
     if proxy := os.environ.get("TRACK_VOTE_YOUTUBE_PROXY"):
         options["proxy"] = proxy
     with YoutubeDL(options) as downloader:
-        info = downloader.extract_info(f"ytsearch{SEARCH_LIMIT}:{query}", download=False)
+        info = downloader.extract_info(f"ytsearch{SEARCH_LIMIT * page}:{query}", download=False)
     result = []
-    for entry in (info or {}).get("entries") or []:
+    entries = (info or {}).get("entries") or []
+    for entry in list(entries)[SEARCH_LIMIT * (page - 1) :]:
         if not entry:
             continue
         video_id, title = entry.get("id"), entry.get("title")
@@ -61,10 +64,22 @@ def search_sync(query: str) -> list[dict[str, Any]]:
     return result
 
 
-async def search(query: str) -> list[dict[str, Any]]:
+async def search(query: str, page: int = 1) -> list[dict[str, Any]]:
     try:
-        return await to_thread.run_sync(search_sync, query, limiter=search_workers)
-    except (DownloadError, OSError):
+        return await to_thread.run_sync(search_sync, query, page, limiter=search_workers)
+    except DownloadError as error:
+        source = error.exc_info[1] if error.exc_info else error
+        if isinstance(source, YouTubeHTTPError) and source.status == 429:
+            fail(429, "YOUTUBE_RATE_LIMIT")
+        if (
+            isinstance(source, (TimeoutError, TransportError))
+            and "timed out" in str(source).lower()
+        ):
+            fail(504, "YOUTUBE_SEARCH_TIMEOUT")
+        fail(502, "YOUTUBE_SEARCH_UNAVAILABLE")
+    except TimeoutError:
+        fail(504, "YOUTUBE_SEARCH_TIMEOUT")
+    except OSError:
         fail(502, "YOUTUBE_SEARCH_UNAVAILABLE")
 
 

@@ -10,11 +10,12 @@
 | Вход, выход | `POST /auth/admin`, `POST /auth/logout` |
 | События | `GET`, `POST /events`, `GET`, `PUT /events/{id}`, `POST /events/{id}/state/{state}` |
 | Приглашения | `GET`, `POST /events/{id}/invites`, `PUT`, `DELETE /events/{id}/invites/{id}`, `POST /invites/open`, `POST /auth/join` |
-| Гости | `GET /events/{id}/participants`, `PUT /events/{id}/participants/{id}` |
+| Гости | `GET /events/{id}/participants`, `PUT /events/{id}/participants/{pid}`, `POST /events/{id}/participants/{pid}/recovery`, `POST /auth/recover` |
 | Профиль гостя | `GET`, `PUT /events/{id}/profile` |
-| Треки | `GET /events/{id}/youtube/search`, `GET`, `POST /events/{id}/tracks`, `PUT /events/{id}/tracks/{id}` |
-| Раунды | `GET`, `POST /events/{id}/rounds`, `POST /events/{id}/rounds/{id}/state/{state}` |
+| Треки | `GET /events/{id}/youtube/search`, `GET`, `POST /events/{id}/tracks`, `PUT /events/{id}/tracks/{id}`, `POST /events/{id}/tracks/{tid}/hide` |
+| Раунды | `GET`, `POST /events/{id}/rounds`, `PUT /events/{id}/rounds/{id}`, `POST /events/{id}/rounds/{id}/state/{state}`, `GET …/excluded` |
 | Исключение карточки | `POST /events/{id}/rounds/{rid}/cards/{cid}/exclude` |
+| Модерация | `GET …/rounds/{rid}/votes`, `PUT …/cards/{cid}/votes/{pid}`, `POST …/rounds/{rid}/participants/{pid}/votes/void` |
 | Голосование | `GET …/cards`, `PUT …/cards/{id}/vote`, `GET …/results` |
 
 `frontend/api.js` отвечает за JSON, заголовок Bearer и сообщения об ошибках.
@@ -29,6 +30,25 @@ JWT хранится в `sessionStorage` и передаётся только в
 к API. Ссылка приглашения использует фрагмент URL, а API получает токен через
 заголовок. Пользовательские поля выводятся через DOM как текст. Сторонний
 плеер загружается по действию пользователя и закрывается при смене раунда.
+
+## Итоговые сценарии
+
+В «Раунды» организатор меняет название и состав черновика. Новый состав
+сохраняется атомарно. После открытия разрешено исключение с причиной. Раздел
+«История исключений» сохраняется после закрытия раунда.
+
+В «Модерация голосов» можно исправить одну существующую оценку с причиной.
+Для массового аннулирования нужно заблокировать гостя, выбрать его в открытом
+раунде, указать общую причину и подтвердить действие. Оценки меняются на
+`void`, в аудит попадает отдельная запись на каждую изменённую оценку.
+
+В «Приглашения и гости» организатор может выдать одноразовую ссылку
+восстановления сроком 15 минут. Старые сессии отзываются, а гость сохраняет
+идентификатор и историю. Ссылка не расходует переход по приглашению.
+
+Поиск запускается через 300 мс при наборе текста либо по кнопке. Результаты
+разделены максимум на пять страниц. Свой трек можно скрыть до включения
+в открытый или закрытый раунд.
 
 ## Развёртывание на сервере
 

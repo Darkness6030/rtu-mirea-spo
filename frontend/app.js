@@ -32,9 +32,10 @@ function readSession() {
 const state = {
   session:readSession(), events:[], eid:null, current:null, tab:"tracks",
   invite:null, share:null, query:"", matches:[], hasSearched:false,
-  roundId:null, cards:[], results:[], playing:null, skippedCard:null, eventGeneration:0, roundGeneration:0
+  roundId:null, cards:[], results:[], excluded:[], votes:[], recovery:null, searchPage:1, playing:null, skippedCard:null, eventGeneration:0, roundGeneration:0
 };
 let searchController;
+let searchTimer;
 let feedbackGeneration = 0;
 let invitationGeneration = 0;
 
@@ -56,7 +57,7 @@ function controlKey(node) {
 
 function restoreFocus(previous, key, fallback = false) {
   if (!previous || (document.activeElement && document.activeElement !== document.body)) return;
-  const replacement = key && [...document.querySelectorAll("button,input,textarea,summary")]
+  const replacement = key && [...document.querySelectorAll("button,input,textarea,select,summary")]
     .find(node => controlKey(node) === key);
   const target = previous.isConnected && !previous.disabled ? previous : replacement;
   if (target && !target.disabled && target.getClientRects().length) {
@@ -70,7 +71,7 @@ function restoreFocus(previous, key, fallback = false) {
 function drafts() {
   const values = new Map();
   for (const form of app.querySelectorAll("form[data-form]:not([aria-busy=true])")) {
-    for (const node of form.querySelectorAll("input,textarea")) {
+    for (const node of form.querySelectorAll("input,textarea,select")) {
       if (!node.readOnly && !node.disabled && node.type !== "password") {
         values.set(controlKey(node), node.type === "checkbox" ? node.checked : node.value);
       }
@@ -175,18 +176,23 @@ function line(...contents) { return el("li", {class:"line toolbar"}, contents); 
 
 function clearEvent() {
   state.skippedCard = null;
+  clearTimeout(searchTimer);
   searchController?.abort();
   state.eventGeneration++;
   state.roundGeneration++;
   state.current = null;
   state.share = null;
+  state.recovery = null;
   state.tab = "tracks";
   state.query = "";
   state.matches = [];
+  state.searchPage = 1;
   state.hasSearched = false;
   state.roundId = null;
   state.cards = [];
   state.results = [];
+  state.excluded = [];
+  state.votes = [];
   state.playing = null;
 }
 
@@ -235,15 +241,21 @@ async function loadRound(id) {
   const round = state.current?.rounds.find(item => item.id === id);
   state.cards = [];
   state.results = [];
+  state.excluded = [];
+  state.votes = [];
   if (round) {
-    const [cards, results] = await Promise.all([
+    const [cards, results, excluded, votes] = await Promise.all([
       request(path(`/rounds/${id}/cards`)),
       round.status === "closed" || (round.status === "open" && isAdmin())
-        ? request(path(`/rounds/${id}/results`)) : []
+        ? request(path(`/rounds/${id}/results`)) : [],
+      isAdmin() && round.status !== "draft" ? request(path(`/rounds/${id}/excluded`)) : [],
+      isAdmin() && round.status === "open" ? request(path(`/rounds/${id}/votes`)) : []
     ]);
     if (generation !== state.roundGeneration || eid !== state.eid || id !== state.roundId || !state.session) return;
     state.cards = cards;
     state.results = results;
+    state.excluded = excluded;
+    state.votes = votes;
   }
   render();
 }
@@ -266,16 +278,27 @@ async function openInvite(value) {
   const token = invitationToken(value);
   if (!token || !/^[A-Za-z0-9_-]{32,100}$/.test(token)) throw new Error("Введите ссылку-приглашение.");
   const nonces = JSON.parse(sessionStorage.getItem("track-vote.invites") || "{}");
-  if (!Object.hasOwn(nonces, token)) {
+  const newNonce = () => {
     const bytes = crypto.getRandomValues(new Uint8Array(24));
+    delete nonces[token];
     nonces[token] = Array.from(bytes, byte => byte.toString(16).padStart(2,"0")).join("");
     const entries = Object.entries(nonces).slice(-20);
     sessionStorage.setItem("track-vote.invites", JSON.stringify(Object.fromEntries(entries)));
-  }
+  };
+  if (!Object.hasOwn(nonces, token)) newNonce();
   const generation = ++invitationGeneration;
-  const invitation = await post("/invites/open", undefined, {
+  const attempt = () => post("/invites/open", undefined, {
     "X-Invite-Token": token, "Idempotency-Key": nonces[token]
   });
+  let invitation;
+  try {
+    invitation = await attempt();
+  } catch (error) {
+    if (generation !== invitationGeneration) return;
+    if (error.code !== "OPEN_KEY_EXPIRED") throw error;
+    newNonce();
+    invitation = await attempt();
+  }
   if (generation !== invitationGeneration) return;
   state.invite = invitation;
   render();
@@ -374,6 +397,10 @@ function eventList() {
 
 function selectTab(name) {
   return async ev => action(ev.currentTarget, async () => {
+    if (name !== "tracks") {
+      clearTimeout(searchTimer);
+      searchController?.abort();
+    }
     state.tab = name;
     state.playing = null;
     if (name === "rounds") await loadRound(state.roundId);
@@ -446,19 +473,20 @@ function videoId(value) {
   throw new Error("Нужна ссылка YouTube или идентификатор видео из 11 символов.");
 }
 
-function safeTrackLink(url) {
+function safeTrackLink(url, label = "Открыть трек") {
   try {
     const p = new URL(url);
     if (p.protocol === "https:" && ["www.youtube.com","youtu.be","soundcloud.com"].includes(p.hostname)) {
-      return el("a", {href:p.href, target:"_blank", rel:"noopener noreferrer"}, "Открыть трек");
+      return el("a", {href:p.href, target:"_blank", rel:"noopener noreferrer"}, label);
     }
   } catch { /* No external link. */ }
   return null;
 }
 
 async function addTrack(id) {
-  await request(path("/tracks"), "POST", {external_id:id});
+  const track = await request(path("/tracks"), "POST", {external_id:id});
   await loadEvent();
+  if (track.status === "hidden") return "Трек уже есть в списке, но скрыт.";
   return "Трек добавлен.";
 }
 
@@ -478,38 +506,74 @@ function trackSettings(event, track) {
   }, {id}), id);
 }
 
+function trackImage(id) {
+  return /^[A-Za-z0-9_-]{11}$/.test(id ?? "") &&
+    el("img", {class:"card-art", alt:"", loading:"lazy", width:144, height:108,
+      src:`https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+      onerror:event => event.currentTarget.remove()});
+}
+
+function durationText(ms) {
+  const seconds = Math.floor(ms / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+async function searchMusic(query, page = 1) {
+  clearTimeout(searchTimer);
+  if (query.length < 2) throw new Error("Введите не менее двух символов.");
+  searchController?.abort();
+  const controller = new AbortController();
+  searchController = controller;
+  const eid = state.eid;
+  const url = path(`/youtube/search?q=${encodeURIComponent(query)}&page=${page}`);
+  const matches = await request(url, "GET", undefined, controller.signal);
+  if (eid !== state.eid || controller !== searchController) return "";
+  state.query = query;
+  state.searchPage = page;
+  state.matches = matches;
+  state.hasSearched = true;
+  render();
+  return matches.length ? "Результаты поиска обновлены." : "На этой странице результатов нет.";
+}
+
 function tracksView(event) {
   const featured = new Set(event.tracks.map(track => track.external_id));
-  const results = state.hasSearched && el("div", {class:"search-results stack"},
+  const results = el("div", {class:"search-results stack", hidden:!state.hasSearched},
     el("h3", {}, "Результаты поиска"),
     ul(state.matches.map(track => line(
-      el("span", {class:"track-title"}, track.title, track.uploader &&
-        el("span", {class:"meta"}, ` · ${track.uploader}`)),
+      trackImage(track.external_id),
+      el("div", {class:"track-title"},
+        el("strong", {}, track.title),
+        el("p", {class:"meta"}, track.uploader,
+          track.duration_ms != null && ` · ${durationText(track.duration_ms)}`),
+        safeTrackLink(track.permalink_url, "Источник на YouTube")),
       featured.has(track.external_id) ? el("span", {class:"meta"}, "Уже в списке") :
         button("Добавить", ev => action(ev.currentTarget, () => addTrack(track.external_id)), {
           "aria-label":`Добавить трек: ${track.title}`, "data-focus":`search-result:${track.external_id}`
-        }))), "По этому запросу ничего не найдено. Попробуйте уточнить название или исполнителя."));
+        }))), "По этому запросу ничего не найдено. Попробуйте уточнить название или исполнителя."),
+    state.hasSearched && el("div", {class:"row"},
+      state.searchPage > 1 && button("Предыдущая страница", ev =>
+        action(ev.currentTarget, () => searchMusic(state.query, state.searchPage - 1)), {alt:true}),
+      el("span", {class:"meta"}, `Страница ${state.searchPage}`),
+      state.searchPage < 5 && state.matches.length === 10 && button("Следующая страница", ev =>
+        action(ev.currentTarget, () => searchMusic(state.query, state.searchPage + 1)), {alt:true})));
   const search = event.status === "open" && panel("Поиск YouTube",
     form([
       field("Название или исполнитель", "q", {
-        required:true, minlength:2, maxlength:200, value:state.query, enterkeyhint:"search"
+        required:true, minlength:2, maxlength:200, value:state.query, enterkeyhint:"search",
+        oninput:ev => {
+          clearTimeout(searchTimer);
+          searchController?.abort();
+          results.hidden = true;
+          state.hasSearched = false;
+          const query = ev.currentTarget.value.trim();
+          if (query.length >= 2) {
+            searchTimer = setTimeout(() => action(null, () => searchMusic(query)), 300);
+          }
+        }
       }),
       submit("Найти")
-    ], async values => {
-      const query = String(values.get("q")).trim();
-      if (query.length < 2) throw new Error("Введите не менее двух символов.");
-      searchController?.abort();
-      const controller = new AbortController();
-      searchController = controller;
-      const eid = state.eid;
-      const matches = await request(path(`/youtube/search?q=${encodeURIComponent(query)}`), "GET", undefined, controller.signal);
-      if (eid !== state.eid || controller !== searchController) return "";
-      state.query = query;
-      state.matches = matches;
-      state.hasSearched = true;
-      render();
-      return matches.length ? "Результаты поиска обновлены." : "По этому запросу ничего не найдено.";
-    }, {id:`search:${event.id}`}),
+    ], values => searchMusic(String(values.get("q")).trim()), {id:`search:${event.id}`}),
     results,
     el("div", {class:"form-divider"},
       form([field("Ссылка YouTube или ID", "video", {
@@ -519,13 +583,20 @@ function tracksView(event) {
 
   return el("div", {class:"stack"}, search, panel("Предложенные треки", ul(event.tracks.map(track => line(
     el("span", {class:"track-title"}, trackName(track), track.status === "hidden" &&
-      el("small", {class:"meta"}, " · скрыт")),
+      el("small", {class:"meta"}, " · скрыт"),
+      track.suggested_by && el("small", {class:"meta"}, ` · предложил: ${track.suggested_by}`)),
     el("div", {class:"row"}, safeTrackLink(track.permalink_url),
       isAdmin() && event.status === "open" && button(track.status === "hidden" ? "Показать" : "Скрыть",
         ev => action(ev.currentTarget, async () => {
           await request(path(`/tracks/${track.id}`), "PUT", {display_title:track.display_title, status:track.status === "hidden" ? "active" : "hidden"});
           await loadEvent();
         }), {alt:true, "data-focus":`track-toggle:${track.id}` }),
+      !isAdmin() && event.status === "open" && track.can_hide &&
+        button("Скрыть своё предложение", ev => action(ev.currentTarget, async () => {
+          await request(path(`/tracks/${track.id}/hide`), "POST");
+          await loadEvent();
+          return "Предложение скрыто.";
+        }), {alt:true, "data-focus":`hide-own:${track.id}`}),
       trackSettings(event, track)))), "Треков пока нет.")));
 }
 
@@ -533,12 +604,14 @@ function inviteSettings(event, invite) {
   if (invite.revoked_at || !["open","draft"].includes(event.status)) return null;
   const id = `edit-invite:${invite.id}`;
   return disclosure("Изменить приглашение", form([
+    field("Подпись приглашения", "label", {maxlength:100, value:invite.label}),
     field("Новый лимит", "limit", {type:"number", required:true, min:Math.max(1, invite.used_visits), value:invite.max_visits}),
     field("Новый срок (необязательно)", "expires", {type:"datetime-local", value:dateValue(invite.expires_at)}),
     submit("Сохранить приглашение")
   ], async values => {
     await request(path(`/invites/${invite.id}`), "PUT", {
-      limit:Number(values.get("limit")), expires_at:readDate(values, "expires")
+      limit:Number(values.get("limit")), expires_at:readDate(values, "expires"),
+      label:String(values.get("label")).trim()
     });
     await loadEvent();
     return "Приглашение обновлено.";
@@ -560,14 +633,36 @@ function participantSettings(event, person) {
   }, {id}), id);
 }
 
+function recoverySettings(event, person) {
+  const id = `recovery:${person.id}`;
+  return disclosure("Выдать новую сессию", el("div", {class:"stack"}, form([
+    field("Причина перевыпуска", "reason", {required:true, maxlength:1000}),
+    submit("Отозвать старые сессии и создать ссылку")
+  ], async values => {
+    const recovery = await request(path(`/participants/${person.id}/recovery`), "POST", {
+      reason:String(values.get("reason")).trim()
+    });
+    if (state.eid === event.id) {
+      state.recovery = {pid:person.id, url:`${location.origin}/#recover=${recovery.recovery_token}`};
+      render();
+    }
+    return "Одноразовая ссылка действует 15 минут.";
+  }, {id}),
+  state.recovery?.pid === person.id && field("Одноразовая ссылка для гостя", "recovery-link", {
+    readonly:true, value:state.recovery.url, onfocus:ev => ev.currentTarget.select()
+  })), id);
+}
+
 function peopleView(event) {
   const inviteForm = ["open","draft"].includes(event.status) && form([
+    field("Подпись приглашения", "label", {maxlength:100}),
     field("Лимит использований", "limit", {type:"number", required:true, min:1, max:10000, value:20}),
     field("Действует до (необязательно)", "expires", {type:"datetime-local"}),
     submit("Создать приглашение")
   ], async values => {
     const invite = await request(path("/invites"), "POST", {
-      limit:Number(values.get("limit")), expires_at:readDate(values, "expires")
+      limit:Number(values.get("limit")), expires_at:readDate(values, "expires"),
+      label:String(values.get("label")).trim()
     });
     if (state.eid === event.id) {
       state.share = {id:invite.id, url:`${location.origin}/#invite=${invite.invite_token}`};
@@ -583,9 +678,15 @@ function peopleView(event) {
       return "Ссылка скопирована.";
     })));
   const invites = ul(event.invites.map(invite => line(
+    el("strong", {}, invite.label || "Приглашение без подписи"),
     el("span", {class:"meta"},
       invite.revoked_at ? "Отозвано" : `Открытий: ${invite.used_visits} из ${invite.max_visits}`,
       !invite.revoked_at && invite.expires_at && ` · до ${new Date(invite.expires_at).toLocaleString("ru-RU")}`),
+    !invite.revoked_at && el("small", {class:"meta"},
+      invite.expires_at && Date.parse(invite.expires_at) <= Date.now() ? "Срок истёк" :
+      invite.used_visits >= invite.max_visits ? "Лимит исчерпан" :
+      event.status === "draft" ? "Начнёт действовать после открытия" :
+      event.status === "open" ? "Действует" : "Мероприятие закрыто"),
     inviteSettings(event, invite),
     !invite.revoked_at && button("Отозвать", ev => action(ev.currentTarget, async () => {
       await request(path(`/invites/${invite.id}`), "DELETE");
@@ -595,7 +696,11 @@ function peopleView(event) {
     }), {class:"alt button-danger", "data-focus":`invite-revoke:${invite.id}`})
   )), "Приглашений пока нет.");
   const participants = ul(event.participants.map(person => line(
-    el("div", {class:"row"}, el("strong", {}, person.display_name), pill(person.status)),
+    el("div", {class:"stack"},
+      el("div", {class:"row"}, el("strong", {}, person.display_name), pill(person.status)),
+      el("small", {class:"meta"}, `${person.id} · ${new Date(person.joined_at).toLocaleString("ru-RU")}`),
+      el("small", {class:"meta"}, `Приглашение: ${person.invite_label || person.invite_id}`)),
+    event.status === "open" && person.status === "active" && recoverySettings(event, person),
     participantSettings(event, person),
     event.status === "open" && button(person.status === "active" ? "Заблокировать" : "Разблокировать",
       ev => action(ev.currentTarget, async () => {
@@ -608,25 +713,78 @@ function peopleView(event) {
   return el("div", {class:"stack"}, panel("Приглашения", inviteForm, share, invites), panel("Гости", participants));
 }
 
-function roundForm(tracks) {
+function roundForm(tracks, round = null) {
   const active = tracks.filter(track => track.status === "active");
-  if (!active.length) return empty("Добавьте треки, чтобы создать раунд.");
+  if (!active.length) return empty("Добавьте активные треки, чтобы сохранить состав раунда.");
+  const selected = new Set(round ? state.cards.map(card => card.event_track_id) : []);
+  const activeById = new Map(active.map(track => [track.id, track]));
+  const ordered = [...[...selected].map(id => activeById.get(id)).filter(Boolean),
+    ...active.filter(track => !selected.has(track.id))];
   return form([
-    field("Название раунда", "title", {required:true, maxlength:120}),
+    field("Название раунда", "title", {required:true, maxlength:120, value:round?.title}),
     el("div", {role:"group", "aria-label":"Треки для раунда"},
-      active.map(track => el("label", {class:"track-select"}, el("input", {type:"checkbox", name:"track", value:track.id}), trackName(track)))),
-    submit("Создать раунд")
+      ordered.map(track => el("label", {class:"track-select"}, el("input", {
+        type:"checkbox", name:"track", value:track.id, checked:selected.has(track.id)
+      }), trackName(track)))),
+    submit(round ? "Сохранить состав" : "Создать раунд")
   ], async values => {
     const ids = values.getAll("track");
     if (!ids.length) throw new Error("Выберите хотя бы один трек.");
     const eid = state.eid;
-    const round = await request(path("/rounds"), "POST", {title:String(values.get("title")).trim(), track_ids:ids});
+    const updated = await request(path(round ? `/rounds/${round.id}` : "/rounds"),
+      round ? "PUT" : "POST", {title:String(values.get("title")).trim(), track_ids:ids});
     if (state.eid === eid) {
-      state.roundId = round.id;
+      state.roundId = updated.id;
       await loadEvent();
     }
-    return "Раунд создан.";
-  }, {id:`round:${state.eid}`});
+    return round ? "Черновик раунда обновлён." : "Раунд создан.";
+  }, {id:`round:${round?.id ?? state.eid}`});
+}
+
+const voteNames = {like:"За",dislike:"Против",void:"Аннулирован"};
+
+function voteModeration(event, round) {
+  const prefix = `/rounds/${round.id}`;
+  const individual = state.votes.map(entry => line(
+    el("div", {},
+      el("strong", {}, entry.title),
+      el("p", {class:"meta"}, `${entry.display_name} · ${voteNames[entry.value]}`)),
+    disclosure("Исправить голос", form([
+      el("label", {}, el("span", {class:"field-title"}, "Новая оценка"),
+        el("select", {name:"value"}, Object.entries(voteNames).map(([value, name]) =>
+          el("option", {value, selected:value === entry.value}, name)))),
+      field("Причина исправления", "reason", {required:true, maxlength:1000}),
+      submit("Сохранить голос")
+    ], async values => {
+      try {
+        await request(path(`${prefix}/cards/${entry.card_id}/votes/${entry.participant_id}`), "PUT", {
+          value:values.get("value"), version:entry.version, reason:String(values.get("reason")).trim()
+        });
+      } catch (error) {
+        if (error.status === 409) await loadEvent();
+        throw error;
+      }
+      await loadRound(round.id);
+      return "Голос исправлен.";
+    }, {id:`correct-vote:${entry.id}`}), `correct-vote:${entry.id}`)));
+  const blocked = event.participants.filter(person => person.status === "blocked");
+  const bulk = blocked.length && disclosure("Массовое аннулирование", form([
+    el("label", {}, el("span", {class:"field-title"}, "Заблокированный гость"),
+      el("select", {name:"participant", required:true},
+        el("option", {value:""}, "Выберите гостя"),
+        blocked.map(person => el("option", {value:person.id}, `${person.display_name} · ${person.id.slice(0,8)}`)))),
+    field("Общая причина", "reason", {required:true, maxlength:1000}),
+    el("label", {class:"track-select"}, el("input", {type:"checkbox", name:"confirmed", required:true}),
+      "Подтверждаю аннулирование всех оценок гостя в этом раунде"),
+    submit("Аннулировать оценки")
+  ], async values => {
+    const result = await request(path(`${prefix}/participants/${values.get("participant")}/votes/void`),
+      "POST", {reason:String(values.get("reason")).trim(), confirmed:values.has("confirmed")});
+    await loadRound(round.id);
+    return `Аннулировано оценок: ${result.updated}.`;
+  }, {id:`bulk-vote:${round.id}`}), `bulk-vote:${round.id}`);
+  return panel("Модерация голосов", ul(individual, "Оценок пока нет."), bulk,
+    !blocked.length && empty("Массовое аннулирование доступно после блокировки гостя."));
 }
 
 function roundsView(event) {
@@ -643,7 +801,17 @@ function roundsView(event) {
           await request(path(`/rounds/${round.id}/state/${change[0]}`), "POST");
           await loadEvent();
         })))),
-    isAdmin() && event.status === "open" && panel("Новый раунд", roundForm(event.tracks)),
+    isAdmin() && event.status === "open" && (round?.status === "draft"
+      ? panel("Редактировать черновик раунда", roundForm(event.tracks, round),
+          disclosure("Создать другой раунд", roundForm(event.tracks), `another-round:${round.id}`))
+      : panel("Новый раунд", roundForm(event.tracks))),
+    !isAdmin() && !event.rounds.some(item => item.status === "open") && event.status === "open" &&
+      empty("Ожидаем, когда организатор откроет раунд."),
+    isAdmin() && round?.status === "open" && event.status === "open" && voteModeration(event, round),
+    isAdmin() && state.excluded.length > 0 && panel("История исключений",
+      ul(state.excluded.map(card => line(el("div", {}, el("strong", {}, card.title),
+        el("p", {class:"meta"}, card.exclusion_reason),
+        el("p", {class:"meta"}, new Date(card.excluded_at).toLocaleString("ru-RU"))))), "")),
     round && cardsView(round, event.status),
     round && (round.status === "closed" || (round.status === "open" && isAdmin())) &&
       panel("Рейтинг", ul(state.results.map((result, index) => line(
@@ -709,7 +877,9 @@ function cardsView(round, eventStatus) {
     el("div", {class:"row"}, button("Остановить просмотр", () => {
       state.playing = null;
       render();
-    }, {alt:true, "data-focus":`play:${selected?.id}`})));
+    }, {alt:true, "data-focus":`play:${selected?.id}`})),
+    el("p", {class:"meta"}, "Если видео недоступно во встроенном плеере, откройте его на YouTube."),
+    safeTrackLink(selected.permalink_url));
   const row = card => {
     const play = round.status !== "closed" && card.provider === "youtube" && card.id !== state.playing &&
       button("Смотреть", () => {
@@ -734,11 +904,11 @@ function cardsView(round, eventStatus) {
       await loadRound(round.id);
       return "Трек исключён.";
     }, {id:exclusionId}), exclusionId);
-    const art = card.provider === "youtube" && /^[A-Za-z0-9_-]{11}$/.test(card.external_id) &&
-      el("img", {class:"card-art", alt:"", loading:"lazy", width:144, height:108,
-        src:`https://i.ytimg.com/vi/${card.external_id}/hqdefault.jpg`,
-        onerror:event => event.currentTarget.remove()});
+    const art = card.provider === "youtube" && trackImage(card.external_id);
     return line(el("div", {class:"stack"}, art, cardTitle(card, canVote, round),
+      card.availability === "preview" && el("p", {class:"meta"}, "Доступен только фрагмент."),
+      ["blocked","unavailable"].includes(card.availability) &&
+        el("p", {class:"meta"}, "Видео недоступно для воспроизведения."),
       round.status === "closed" && card.vote && el("p", {class:"meta"},
         `Ваша оценка: ${{like:"За",dislike:"Против",void:"отменена"}[card.vote]}`),
       el("div", {class:"row"}, safeTrackLink(card.permalink_url), play), controls, exclude));
@@ -789,7 +959,7 @@ function render() {
       newDisclosure.open = true;
     }
   }
-  for (const node of app.querySelectorAll("form[data-form] input,form[data-form] textarea")) {
+  for (const node of app.querySelectorAll("form[data-form] input,form[data-form] textarea,form[data-form] select")) {
     const item = controlKey(node);
     if (!saved.has(item)) continue;
     if (node.type === "checkbox") node.checked = saved.get(item);
@@ -799,6 +969,17 @@ function render() {
 }
 
 function openLocationInvitation() {
+  const recovery = new URLSearchParams(location.hash.slice(1)).get("recover");
+  if (recovery) {
+    history.replaceState(null, "", "/");
+    void action(null, async () => {
+      const data = await post("/auth/recover", {token:recovery});
+      session({role:"participant", token:data.access_token, eventId:data.event_id});
+      await refresh();
+      return "Доступ восстановлен.";
+    }, {authenticated:false});
+    return true;
+  }
   const token = new URLSearchParams(location.hash.slice(1)).get("invite") ??
     new URLSearchParams(location.search).get("invite");
   if (!token) return false;

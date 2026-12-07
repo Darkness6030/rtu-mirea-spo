@@ -628,6 +628,14 @@ button.button-danger {
   border-radius: 8px;
 }
 
+.search-results[hidden] {
+  display: none;
+}
+
+.search-results .card-art {
+  width: 5rem;
+}
+
 @media (min-width: 45rem) {
   form:has(> label > input[name="q"]),
   form:has(> label > input[name="video"]) {

@@ -118,8 +118,9 @@ def test_round_vote_and_results(client, monkeypatch):
         assert external_id == video_id
         return {"title": "Demo", "uploader": "Test channel"}
 
-    async def fake_search(query):
+    async def fake_search(query, page):
         assert query == "Demo"
+        assert page in (1, 2)
         return [
             {
                 "external_id": video_id,
@@ -134,6 +135,14 @@ def test_round_vote_and_results(client, monkeypatch):
     found = client.get(path + "/youtube/search", headers=p, params={"q": "Demo"})
     assert found.status_code == 200, found.text
     assert found.json()[0]["external_id"] == video_id
+    assert (
+        client.get(path + "/youtube/search", headers=p, params={"q": "Demo", "page": 2}).status_code
+        == 200
+    )
+    assert (
+        client.get(path + "/youtube/search", headers=p, params={"q": "Demo", "page": 6}).status_code
+        == 422
+    )
     first = client.post(path + "/tracks", headers=p, json={"external_id": video_id})
     assert first.status_code == 201, first.text
     tid = first.json()["id"]
@@ -218,3 +227,188 @@ def test_event_creation_rolls_back_when_validation_fails(client):
     assert response.status_code == 422
     assert response.json() == {"error": {"code": "INVALID_DATES"}}
     assert client.get(P + "/events", headers=headers).json() == []
+
+
+def join_guest(client, headers, event_path, name="Guest"):
+    link = new_link(client, headers, event_path)
+    entrance = open_link(client, link, uuid4().hex)
+    response = client.post(
+        P + "/auth/join",
+        json={
+            "pass_token": entrance.json()["pass_token"],
+            "name": name,
+        },
+    )
+    assert response.status_code == 200
+    actor = response.json()
+    return {"Authorization": "Bearer " + actor["access_token"]}, actor["participant_id"], entrance
+
+
+def test_edit_draft_and_moderate_votes(client, monkeypatch):
+    admin_headers, path = setup_event(client)
+    guest, pid, _ = join_guest(client, admin_headers, path)
+
+    async def lookup(external_id):
+        return {"title": external_id, "uploader": "Artist"}
+
+    monkeypatch.setattr(youtube, "lookup", lookup)
+    tracks = []
+    for external_id in ("aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"):
+        response = client.post(path + "/tracks", headers=guest, json={"external_id": external_id})
+        assert response.status_code == 201
+        tracks.append(response.json()["id"])
+    own_hide = path + f"/tracks/{tracks[2]}/hide"
+    other_guest, _, _ = join_guest(client, admin_headers, path, "Other")
+    assert client.post(own_hide, headers=other_guest).status_code == 404
+    assert client.post(own_hide, headers=guest).status_code == 204
+
+    created = client.post(
+        path + "/rounds",
+        headers=admin_headers,
+        json={
+            "title": "Original",
+            "track_ids": tracks[:1],
+        },
+    )
+    assert created.status_code == 201
+    route = path + "/rounds/" + created.json()["id"]
+    proposed = {"title": "Edited", "track_ids": tracks[:2][::-1]}
+    assert client.put(route, headers=guest, json=proposed).status_code == 403
+    assert client.put(route, headers=admin_headers, json=proposed).json()["title"] == "Edited"
+    invalid = {"title": "Unsaved", "track_ids": [tracks[0], str(uuid4())]}
+    assert client.put(route, headers=admin_headers, json=invalid).status_code == 404
+    invalid["track_ids"] = [tracks[0], tracks[0]]
+    assert client.put(route, headers=admin_headers, json=invalid).status_code == 422
+    cards = client.get(route + "/cards", headers=admin_headers).json()
+    assert [card["event_track_id"] for card in cards] == proposed["track_ids"]
+    assert client.get(path + "/rounds", headers=admin_headers).json()[0]["title"] == "Edited"
+    assert client.post(route + "/state/open", headers=admin_headers).status_code == 200
+    assert client.put(route, headers=admin_headers, json=proposed).status_code == 409
+    assert client.post(path + f"/tracks/{tracks[0]}/hide", headers=guest).status_code == 409
+    for card in cards:
+        response = client.put(
+            route + f"/cards/{card['id']}/vote",
+            headers=guest,
+            json={
+                "value": "like",
+                "version": 0,
+            },
+        )
+        assert response.status_code == 200
+    assert client.get(route + "/votes", headers=guest).status_code == 403
+    entries = client.get(route + "/votes", headers=admin_headers).json()
+    replaced = client.put(
+        route + f"/cards/{entries[0]['card_id']}/votes/{pid}",
+        headers=admin_headers,
+        json={"value": "dislike", "version": entries[0]["version"], "reason": "Correction"},
+    )
+    assert replaced.status_code == 200
+    assert replaced.json()["value"] == "dislike"
+
+    correction = route + f"/participants/{pid}/votes/void"
+    body = {"reason": "Confirmed moderation", "confirmed": True}
+    assert client.post(correction, headers=admin_headers, json=body).status_code == 409
+    assert (
+        client.put(
+            path + f"/participants/{pid}",
+            headers=admin_headers,
+            json={"name": "Guest", "status": "blocked"},
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(correction, headers=admin_headers, json=body | {"confirmed": False}).status_code
+        == 422
+    )
+    assert (
+        client.post(correction, headers=admin_headers, json=body | {"reason": " "}).status_code
+        == 422
+    )
+    assert client.post(correction, headers=auth(client, "other"), json=body).status_code == 404
+    assert client.post(correction, headers=admin_headers, json=body).json() == {"updated": 2}
+    assert client.post(correction, headers=admin_headers, json=body).json() == {"updated": 0}
+    assert all(
+        row["score"] == row["voters"] == 0
+        for row in client.get(route + "/results", headers=admin_headers).json()
+    )
+    with psycopg.connect(os.environ["DATABASE_URL"]) as db:
+        history = db.execute(
+            """SELECT before_data,after_data,reason FROM audit_log
+               WHERE action='vote.bulk_void' ORDER BY before_data->>'value'"""
+        ).fetchall()
+    assert len(history) == 2
+    assert [prior["value"] for prior, _, _ in history] == ["dislike", "like"]
+    assert all(
+        after["value"] == "void"
+        and prior["participant_id"] == pid
+        and prior["version"] + 1 == after["version"]
+        and reason == body["reason"]
+        for prior, after, reason in history
+    )
+
+    card_id = cards[0]["id"]
+    assert (
+        client.post(
+            route + f"/cards/{card_id}/exclude", headers=admin_headers, json={"reason": "Excluded"}
+        ).status_code
+        == 200
+    )
+    assert client.post(route + "/state/closed", headers=admin_headers).status_code == 200
+    assert client.get(route + "/excluded", headers=admin_headers).json()[0]["id"] == card_id
+    assert client.post(correction, headers=admin_headers, json=body).status_code == 409
+
+
+def test_labeled_invite_audit_and_session_recovery(client):
+    admin_headers, path = setup_event(client)
+    assert client.put(path, headers=admin_headers, json={"title": "Renamed"}).status_code == 200
+    response = client.post(
+        path + "/invites", headers=admin_headers, json={"label": "Team", "limit": 1}
+    )
+    assert response.status_code == 201
+    invite_id = response.json()["id"]
+    link = {"X-Invite-Token": response.json()["invite_token"]}
+    entrance = open_link(client, link, uuid4().hex).json()
+    request_data = {"pass_token": entrance["pass_token"], "name": "Guest"}
+    guest = client.post(P + "/auth/join", json=request_data).json()
+    guest_headers = {"Authorization": "Bearer " + guest["access_token"]}
+    people = client.get(path + "/participants", headers=admin_headers).json()
+    assert people[0]["invite_label"] == "Team" and people[0]["invite_id"] == invite_id
+
+    recovery_url = path + "/participants/" + guest["participant_id"] + "/recovery"
+    first = client.post(recovery_url, headers=admin_headers, json={"reason": "New device"})
+    assert first.status_code == 201
+    second = client.post(recovery_url, headers=admin_headers, json={"reason": "Second device"})
+    assert second.status_code == 201
+    assert client.get(path + "/profile", headers=guest_headers).status_code == 401
+    assert client.post(P + "/auth/join", json=request_data).status_code == 409
+    assert (
+        client.post(P + "/auth/recover", json={"token": first.json()["recovery_token"]}).status_code
+        == 404
+    )
+    token = second.json()["recovery_token"]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        recovery = list(
+            pool.map(lambda _: client.post(P + "/auth/recover", json={"token": token}), range(2))
+        )
+    assert sorted(result.status_code for result in recovery) == [200, 404]
+    accepted = next(result.json() for result in recovery if result.status_code == 200)
+    assert accepted["participant_id"] == guest["participant_id"]
+    assert (
+        client.get(
+            path + "/profile",
+            headers={
+                "Authorization": "Bearer " + accepted["access_token"],
+            },
+        ).json()["display_name"]
+        == "Guest"
+    )
+    invites = client.get(path + "/invites", headers=admin_headers).json()
+    assert invites[0]["used_visits"] == 1
+    assert "invite_token" not in invites[0]
+    with psycopg.connect(os.environ["DATABASE_URL"]) as db:
+        events = db.execute("SELECT action,reason FROM audit_log ORDER BY created_at").fetchall()
+    assert events == [
+        ("event.edit", None),
+        ("participant.recover", "New device"),
+        ("participant.recover", "Second device"),
+    ]

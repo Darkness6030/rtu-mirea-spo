@@ -4,6 +4,7 @@ from backend.db import Connection, Row, fetchall, fetchone
 from backend.errors import fail
 from backend.schemas import EventData
 from backend.security import Actor
+from backend.services.audit import admin_change
 from backend.validation import clean
 
 
@@ -18,8 +19,16 @@ async def event(conn: Connection, eid: UUID, actor: Actor | None = None):
     ):
         fail(404, "EVENT_NOT_FOUND")
     if actor and actor["role"] == "participant":
-        state = await fetchone(conn, "SELECT status FROM participants WHERE id=%s", (actor["id"],))
-        if not state or state["status"] != "active":
+        state = await fetchone(
+            conn,
+            """SELECT p.status,s.revoked_at,s.expires_at>now() AS valid
+               FROM participants p JOIN participant_sessions s ON s.participant_id=p.id
+               WHERE p.id=%s AND s.id=%s""",
+            (actor["id"], actor["sid"]),
+        )
+        if not state or state["revoked_at"] or not state["valid"]:
+            fail(401, "INVALID_TOKEN")
+        if state["status"] != "active":
             fail(403, "PARTICIPANT_BLOCKED")
     return item
 
@@ -68,9 +77,16 @@ async def read_event(eid: UUID, actor: Actor, conn: Connection):
 
 
 async def edit_event(eid: UUID, data: EventData, actor: Actor, conn: Connection):
-    if (await event(conn, eid, actor))["status"] not in ("draft", "open"):
+    before = await event(conn, eid, actor)
+    if before["status"] not in ("draft", "open"):
         fail(409, "EVENT_READ_ONLY")
-    return await update_event(conn, eid, data)
+    after = await update_event(conn, eid, data)
+    fields = ("title", "description", "starts_at", "ends_at")
+    prior = {field: before[field] for field in fields}
+    updated = {field: after[field] for field in fields}
+    if prior != updated:
+        await admin_change(conn, eid, actor, "event.edit", "event", eid, prior, updated)
+    return after
 
 
 async def event_state(eid: UUID, target: str, actor: Actor, conn: Connection):

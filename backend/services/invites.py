@@ -8,6 +8,7 @@ from backend.db import Connection, Row, fetchall, fetchone
 from backend.errors import fail
 from backend.schemas import InviteData, JoinData
 from backend.security import Actor, digest, key, now
+from backend.services.audit import admin_change
 from backend.services.auth import issue
 from backend.services.events import event, require_open
 from backend.validation import clean
@@ -26,22 +27,30 @@ async def create_invite(eid: UUID, data: InviteData, actor: Actor, conn: Connect
     secret = secrets.token_urlsafe(32)
     iid = uuid4()
     await conn.execute(
-        """INSERT INTO invite_links(id,event_id,token_hash,max_visits,expires_at)
-           VALUES (%s,%s,%s,%s,%s)""",
-        (iid, eid, digest(secret), data.limit, data.expires_at),
+        """INSERT INTO invite_links(id,event_id,token_hash,max_visits,expires_at,label)
+           VALUES (%s,%s,%s,%s,%s,%s)""",
+        (
+            iid,
+            eid,
+            digest(secret),
+            data.limit,
+            data.expires_at,
+            clean(data.label) if data.label else "",
+        ),
     )
     return {"id": iid, "invite_token": secret, "max_visits": data.limit}
 
 
 async def revoke_invite(eid: UUID, iid: UUID, actor: Actor, conn: Connection):
     await event(conn, eid, actor)
-    if not await fetchone(
-        conn,
-        """UPDATE invite_links SET revoked_at=coalesce(revoked_at,now())
-           WHERE event_id=%s AND id=%s RETURNING id""",
-        (eid, iid),
-    ):
+    current = await fetchone(
+        conn, "SELECT revoked_at FROM invite_links WHERE event_id=%s AND id=%s", (eid, iid)
+    )
+    if not current:
         fail(404, "INVITE_NOT_FOUND")
+    if current["revoked_at"] is None:
+        await conn.execute("UPDATE invite_links SET revoked_at=now() WHERE id=%s", (iid,))
+        await admin_change(conn, eid, actor, "invite.revoke", "invite", iid)
 
 
 async def open_invite(secret: str, nonce: str, conn: Connection):
@@ -113,6 +122,13 @@ async def join(data: JoinData, conn: Connection):
     if row and row["status"] == "blocked":
         fail(403, "PARTICIPANT_BLOCKED")
     pid = row["id"] if row else uuid4()
+    if row and await fetchone(
+        conn,
+        """SELECT 1 FROM audit_log WHERE event_id=%s AND entity_id=%s
+                 AND action='participant.recover' LIMIT 1""",
+        (eid, pid),
+    ):
+        fail(409, "USE_RECOVERY_LINK")
     if not row:
         await conn.execute(
             "INSERT INTO participants(id,event_id,invite_visit_id,display_name) VALUES (%s,%s,%s,%s)",
@@ -125,7 +141,7 @@ async def list_invites(eid: UUID, actor: Actor, conn: Connection):
     await event(conn, eid, actor)
     return await fetchall(
         conn,
-        """SELECT id,max_visits,used_visits,expires_at,revoked_at FROM invite_links
+        """SELECT id,label,max_visits,used_visits,expires_at,revoked_at FROM invite_links
            WHERE event_id=%s ORDER BY created_at""",
         (eid,),
     )
@@ -143,9 +159,16 @@ async def edit_invite(eid: UUID, iid: UUID, data: InviteData, actor: Actor, conn
         fail(409, "INVITE_NOT_EDITABLE")
     if data.expires_at and (data.expires_at.utcoffset() is None or data.expires_at <= now()):
         fail(422, "INVALID_EXPIRY")
-    return await fetchone(
+    label = row["label"] if data.label is None else clean(data.label) if data.label else ""
+    updated = await fetchone(
         conn,
-        """UPDATE invite_links SET max_visits=%s,expires_at=%s WHERE id=%s
-           RETURNING id,max_visits,used_visits,expires_at,revoked_at""",
-        (data.limit, data.expires_at, iid),
+        """UPDATE invite_links SET max_visits=%s,expires_at=%s,label=%s WHERE id=%s
+           RETURNING id,label,max_visits,used_visits,expires_at,revoked_at""",
+        (data.limit, data.expires_at, label, iid),
     )
+    fields = ("max_visits", "expires_at", "label")
+    before = {field: row[field] for field in fields}
+    after = {field: updated[field] for field in fields}
+    if before != after:
+        await admin_change(conn, eid, actor, "invite.edit", "invite", iid, before, after)
+    return updated

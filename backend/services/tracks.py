@@ -9,14 +9,14 @@ from backend.services.events import event, require_open
 from backend.validation import clean
 
 
-async def search_tracks(eid: UUID, q: str, actor: Actor, conn: Connection):
+async def search_tracks(eid: UUID, q: str, actor: Actor, conn: Connection, page: int = 1):
     await event(conn, eid, actor)
     # Do not hold the event lock while waiting for YouTube.
     await conn.commit()
     q = clean(q)
     if not 2 <= len(q) <= 200:
         fail(422, "INVALID_QUERY")
-    return await youtube.search(q)
+    return await youtube.search(q, page)
 
 
 async def add_track(eid: UUID, data: TrackData, actor: Actor, conn: Connection):
@@ -64,11 +64,16 @@ async def tracks(eid: UUID, actor: Actor, conn: Connection):
         conn,
         """SELECT et.id,et.status,et.display_title,coalesce(et.display_title,t.title) AS title,
            coalesce(t.artist_name,t.uploader_name) AS artist,t.permalink_url,t.artwork_url,
-           t.provider,t.external_id,CASE WHEN t.provider='youtube' THEN
+           t.provider,t.external_id,p.display_name AS suggested_by,
+           coalesce(et.added_by_participant_id=%s AND et.status='active' AND NOT EXISTS (
+               SELECT 1 FROM round_tracks rt JOIN voting_rounds vr ON vr.id=rt.round_id
+               WHERE rt.event_track_id=et.id AND vr.status IN ('open','closed')
+           ),false) AS can_hide,CASE WHEN t.provider='youtube' THEN
            'https://www.youtube-nocookie.com/embed/' || t.external_id END AS embed_url
            FROM event_tracks et JOIN tracks t ON t.id=et.track_id
+           LEFT JOIN participants p ON p.id=et.added_by_participant_id
            WHERE et.event_id=%s AND (%s OR et.status='active') ORDER BY et.created_at""",
-        (eid, actor["role"] == "admin"),
+        (actor["id"] if actor["role"] == "participant" else None, eid, actor["role"] == "admin"),
     )
 
 
@@ -88,3 +93,28 @@ async def edit_track(eid: UUID, tid: UUID, data: TrackEdit, actor: Actor, conn: 
     if not row:
         fail(404, "TRACK_NOT_FOUND")
     return row
+
+
+async def hide_own_track(eid: UUID, tid: UUID, actor: Actor, conn: Connection):
+    if actor["role"] != "participant":
+        fail(403, "PARTICIPANT_REQUIRED")
+    require_open(await event(conn, eid, actor))
+    own = await fetchone(
+        conn,
+        """SELECT id FROM event_tracks
+                 WHERE event_id=%s AND id=%s AND added_by_participant_id=%s""",
+        (eid, tid, actor["id"]),
+    )
+    if not own:
+        fail(404, "TRACK_NOT_FOUND")
+    if await fetchone(
+        conn,
+        """SELECT 1 FROM round_tracks rt JOIN voting_rounds vr ON vr.id=rt.round_id
+                 WHERE rt.event_track_id=%s AND vr.status IN ('open','closed') LIMIT 1""",
+        (tid,),
+    ):
+        fail(409, "TRACK_ALREADY_IN_ROUND")
+    await conn.execute(
+        "UPDATE event_tracks SET status='hidden',updated_at=now() WHERE id=%s AND status='active'",
+        (tid,),
+    )

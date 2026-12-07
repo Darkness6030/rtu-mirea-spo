@@ -17,6 +17,11 @@ async def create_round(eid: UUID, data: RoundData, actor: CurrentAdmin, conn: Db
     return await service.create_round(eid, data, actor, conn)
 
 
+@router.put("/events/{eid}/rounds/{rid}")
+async def edit_round(eid: UUID, rid: UUID, data: RoundData, actor: CurrentAdmin, conn: Db):
+    return await service.edit_round(eid, rid, data, actor, conn)
+
+
 @router.post("/events/{eid}/rounds/{rid}/state/{target}")
 async def round_state(eid: UUID, rid: UUID, target: str, actor: CurrentAdmin, conn: Db):
     return await service.round_state(eid, rid, target, actor, conn)
@@ -30,6 +35,11 @@ async def rounds(eid: UUID, actor: CurrentActor, conn: Db):
 @router.get("/events/{eid}/rounds/{rid}/cards")
 async def cards(eid: UUID, rid: UUID, actor: CurrentActor, conn: Db):
     return await service.cards(eid, rid, actor, conn)
+
+
+@router.get("/events/{eid}/rounds/{rid}/excluded")
+async def excluded_cards(eid: UUID, rid: UUID, actor: CurrentAdmin, conn: Db):
+    return await service.excluded_cards(eid, rid, actor, conn)
 
 
 @router.get("/events/{eid}/rounds/{rid}/results")

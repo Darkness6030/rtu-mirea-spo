@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -19,6 +20,7 @@ class EventData(BaseModel):
 class InviteData(BaseModel):
     limit: int = Field(gt=0)
     expires_at: datetime | None = None
+    label: str | None = Field(default=None, max_length=100)
 
 
 class JoinData(BaseModel):
@@ -56,6 +58,14 @@ class VoteData(BaseModel):
 
 class Exclusion(BaseModel):
     reason: str = Field(min_length=1, max_length=1000)
+
+
+class BulkVoid(Exclusion):
+    confirmed: Literal[True]
+
+
+class RecoveryData(BaseModel):
+    token: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
 
 
 class YouTubeSearchResult(BaseModel):

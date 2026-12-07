@@ -18,18 +18,36 @@ async def create_round(eid: UUID, data: RoundData, actor: Actor, conn: Connectio
            RETURNING *""",
         (rid, eid, clean(data.title), eid),
     )
-    if len(set(data.track_ids)) != len(data.track_ids):
-        fail(422, "DUPLICATE_TRACK")
-    for i, tid in enumerate(data.track_ids, 1):
-        if not await fetchone(
-            conn,
-            """INSERT INTO round_tracks(id,event_id,round_id,event_track_id,position)
-               SELECT %s,%s,%s,id,%s FROM event_tracks WHERE id=%s AND event_id=%s AND status='active'
-               RETURNING id""",
-            (uuid4(), eid, rid, i, tid, eid),
-        ):
-            fail(404, "TRACK_NOT_FOUND")
+    await replace_draft_cards(conn, eid, rid, data.track_ids)
     return row
+
+
+async def replace_draft_cards(conn: Connection, eid: UUID, rid: UUID, track_ids: list[UUID]):
+    if len(set(track_ids)) != len(track_ids):
+        fail(422, "DUPLICATE_TRACK")
+    await conn.execute("DELETE FROM round_tracks WHERE round_id=%s", (rid,))
+    inserted = await rowcount(
+        conn,
+        """INSERT INTO round_tracks(id,event_id,round_id,event_track_id,position)
+           SELECT gen_random_uuid(),et.event_id,%s,et.id,selected.position
+           FROM unnest(%s::uuid[]) WITH ORDINALITY AS selected(id,position)
+           JOIN event_tracks et ON et.id=selected.id
+           WHERE et.event_id=%s AND et.status='active'""",
+        (rid, track_ids, eid),
+    )
+    if inserted != len(track_ids):
+        fail(404, "TRACK_NOT_FOUND")
+
+
+async def edit_round(eid: UUID, rid: UUID, data: RoundData, actor: Actor, conn: Connection):
+    require_open(await event(conn, eid, actor))
+    if (await get_round(conn, eid, rid))["status"] != "draft":
+        fail(409, "ROUND_READ_ONLY")
+    title = clean(data.title)
+    await replace_draft_cards(conn, eid, rid, data.track_ids)
+    return await fetchone(
+        conn, "UPDATE voting_rounds SET title=%s WHERE id=%s RETURNING *", (title, rid)
+    )
 
 
 async def get_round(conn: Connection, eid: UUID, rid: UUID):
@@ -90,9 +108,9 @@ async def cards(eid: UUID, rid: UUID, actor: Actor, conn: Connection):
         fail(404, "ROUND_NOT_FOUND")
     return await fetchall(
         conn,
-        """SELECT rt.id,coalesce(rt.title_snapshot,et.display_title,t.title) AS title,
+        """SELECT rt.id,rt.event_track_id,coalesce(rt.title_snapshot,et.display_title,t.title) AS title,
            coalesce(rt.artist_snapshot,t.artist_name,t.uploader_name) AS artist,
-           t.permalink_url,t.artwork_url,t.provider,t.external_id,
+           t.permalink_url,t.artwork_url,t.provider,t.external_id,t.availability,
            CASE WHEN t.provider='youtube' THEN
            'https://www.youtube-nocookie.com/embed/' || t.external_id END AS embed_url,
            v.value AS vote,coalesce(v.version,0) AS version
@@ -101,6 +119,17 @@ async def cards(eid: UUID, rid: UUID, actor: Actor, conn: Connection):
            LEFT JOIN votes v ON v.round_track_id=rt.id AND v.participant_id=%s
            WHERE rt.round_id=%s AND NOT rt.is_excluded ORDER BY rt.position""",
         (actor["id"] if actor["role"] == "participant" else None, rid),
+    )
+
+
+async def excluded_cards(eid: UUID, rid: UUID, actor: Actor, conn: Connection):
+    await event(conn, eid, actor)
+    await get_round(conn, eid, rid)
+    return await fetchall(
+        conn,
+        """SELECT id,title_snapshot AS title,artist_snapshot AS artist,excluded_at,exclusion_reason
+           FROM round_tracks WHERE round_id=%s AND is_excluded ORDER BY excluded_at,id""",
+        (rid,),
     )
 
 

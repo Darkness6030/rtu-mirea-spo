@@ -4,12 +4,24 @@ from fastapi import APIRouter
 
 from backend.api.dependencies import CurrentActor, CurrentAdmin, Db
 from backend.schemas import (
+    Exclusion,
     ParticipantEdit,
     ParticipantName,
+    RecoveryData,
 )
 from backend.services import participants as service
 
 router = APIRouter()
+
+
+@router.post("/auth/recover")
+async def claim_recovery(data: RecoveryData, conn: Db):
+    return await service.claim_recovery(data.token, conn)
+
+
+@router.post("/events/{eid}/participants/{pid}/recovery", status_code=201)
+async def start_recovery(eid: UUID, pid: UUID, data: Exclusion, actor: CurrentAdmin, conn: Db):
+    return await service.start_recovery(eid, pid, data.reason, actor, conn)
 
 
 @router.get("/events/{eid}/profile")
