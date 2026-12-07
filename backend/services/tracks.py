@@ -2,46 +2,58 @@ from uuid import UUID, uuid4
 
 from backend.db import Connection, fetchall, fetchone
 from backend.errors import fail
-from backend.integrations import youtube
+from backend.integrations import soundcloud, youtube
 from backend.schemas import TrackData, TrackEdit
 from backend.security import Actor
 from backend.services.events import event, require_accepting
-from backend.services.rounds import sync_automatic_round
+from backend.services.rounds import EMBED_URL, sync_automatic_round
 from backend.validation import clean
 
+PROVIDERS = {"youtube": youtube, "soundcloud": soundcloud}
+TRACK_IDS = {"youtube": youtube.VIDEO_ID, "soundcloud": soundcloud.TRACK_ID}
+PERMALINKS = {"youtube": youtube.watch_url, "soundcloud": soundcloud.api_url}
 
-async def search_tracks(eid: UUID, q: str, actor: Actor, conn: Connection, page: int = 1):
+
+async def search_tracks(
+    eid: UUID, q: str, actor: Actor, conn: Connection, page: int = 1, provider: str = "youtube"
+):
     await event(conn, eid, actor)
-    # Do not hold the event lock while waiting for YouTube.
+    # Do not hold the event lock while waiting for the provider.
     await conn.commit()
     q = clean(q)
     if not 2 <= len(q) <= 200:
         fail(422, "INVALID_QUERY")
-    return await youtube.search(q, page)
+    return [row | {"provider": provider} for row in await PROVIDERS[provider].search(q, page)]
 
 
 async def add_track(eid: UUID, data: TrackData, actor: Actor, conn: Connection):
+    if not TRACK_IDS[data.provider].fullmatch(data.external_id):
+        fail(422, "INVALID_TRACK_ID")
     require_accepting(await event(conn, eid, actor))
-    # Release the event lock during the YouTube request.
+    # Release the event lock during the provider request.
     await conn.commit()
-    t = await youtube.lookup(data.external_id)
+    t = await PROVIDERS[data.provider].lookup(data.external_id)
     item = await event(conn, eid, actor)
     require_accepting(item)
     tid = (
         await fetchone(
             conn,
-            """INSERT INTO tracks(id,provider,external_id,title,uploader_name,permalink_url,artwork_url)
-           VALUES (%s,'youtube',%s,%s,%s,%s,%s)
+            """INSERT INTO tracks(id,provider,external_id,title,uploader_name,permalink_url,
+                                artwork_url,duration_ms)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
            ON CONFLICT(provider,external_id) DO UPDATE SET fetched_at=now(),title=excluded.title,
-           uploader_name=excluded.uploader_name,
-           permalink_url=excluded.permalink_url,artwork_url=excluded.artwork_url RETURNING id""",
+           uploader_name=excluded.uploader_name,permalink_url=excluded.permalink_url,
+           artwork_url=excluded.artwork_url,
+           duration_ms=coalesce(excluded.duration_ms,tracks.duration_ms) RETURNING id""",
             (
                 uuid4(),
+                data.provider,
                 data.external_id,
                 t["title"],
-                t["uploader"],
-                youtube.watch_url(data.external_id),
+                t.get("uploader") or "",
+                t.get("permalink_url") or PERMALINKS[data.provider](data.external_id),
                 t.get("artwork_url"),
+                t.get("duration_ms"),
             ),
         )
     )["id"]
@@ -73,8 +85,9 @@ async def tracks(eid: UUID, actor: Actor, conn: Connection):
            coalesce(et.added_by_participant_id=%s AND et.status='active' AND NOT EXISTS (
                SELECT 1 FROM round_tracks rt JOIN voting_rounds vr ON vr.id=rt.round_id
                WHERE rt.event_track_id=et.id AND vr.status IN ('open','closed')
-           ),false) AS can_hide,CASE WHEN t.provider='youtube' THEN
-           'https://www.youtube-nocookie.com/embed/' || t.external_id END AS embed_url
+           ),false) AS can_hide,"""
+        + EMBED_URL
+        + """
            FROM event_tracks et JOIN tracks t ON t.id=et.track_id
            LEFT JOIN participants p ON p.id=et.added_by_participant_id
            WHERE et.event_id=%s AND (%s OR et.status='active') ORDER BY et.created_at""",

@@ -47,6 +47,11 @@ async def results(eid: UUID, rid: UUID, actor: CurrentActor, conn: Db):
     return await service.results(eid, rid, actor, conn)
 
 
+@router.get("/events/{eid}/rounds/{rid}/playlist")
+async def playlist(eid: UUID, rid: UUID, actor: CurrentAdmin, conn: Db):
+    return await service.playlist(eid, rid, actor, conn)
+
+
 @router.post("/events/{eid}/rounds/{rid}/cards/{cid}/exclude")
 async def exclude_card(
     eid: UUID, rid: UUID, cid: UUID, data: Exclusion, actor: CurrentAdmin, conn: Db

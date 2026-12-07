@@ -35,8 +35,12 @@ class RoundData(BaseModel):
     track_ids: list[UUID] = Field(min_length=1, max_length=500)
 
 
+Provider = Literal["youtube", "soundcloud"]
+
+
 class TrackData(BaseModel):
-    external_id: str = Field(pattern=r"^[A-Za-z0-9_-]{11}$")
+    provider: Provider = "youtube"
+    external_id: str = Field(min_length=1, max_length=20)
 
 
 class ParticipantName(BaseModel):
@@ -70,7 +74,8 @@ class RecoveryData(BaseModel):
     token: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
 
 
-class YouTubeSearchResult(BaseModel):
+class TrackSearchResult(BaseModel):
+    provider: Provider
     external_id: str
     title: str
     uploader: str | None = None

@@ -88,6 +88,7 @@ CREATE TABLE tracks (
  provider varchar(20) NOT NULL DEFAULT 'youtube',
  CONSTRAINT tracks_provider_check CHECK (provider IN ('youtube','soundcloud')),
  CONSTRAINT tracks_youtube_id_check CHECK (provider <> 'youtube' OR external_id ~ '^[A-Za-z0-9_-]{11}$'),
+ CONSTRAINT tracks_soundcloud_id_check CHECK (provider <> 'soundcloud' OR external_id ~ '^[0-9]{1,20}$'),
  external_id text NOT NULL CHECK (length(btrim(external_id)) > 0),
  title text NOT NULL CHECK (length(btrim(title)) > 0),
  artist_name text,

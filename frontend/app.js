@@ -33,7 +33,8 @@ function readSession() {
 const state = {
   session:readSession(), events:[], eid:null, current:null, tab:"tracks",
   invite:null, share:null, query:"", matches:[], hasSearched:false,
-  roundId:null, cards:[], results:[], excluded:[], votes:[], recovery:null, searchPage:1, playing:null, skippedCard:null, eventGeneration:0, roundGeneration:0
+  roundId:null, cards:[], results:[], excluded:[], votes:[], recovery:null, searchPage:1, playing:null, skippedCard:null, eventGeneration:0, roundGeneration:0,
+  source:"soundcloud", preview:null, playlist:null
 };
 let searchController;
 let searchTimer;
@@ -244,6 +245,9 @@ function clearEvent() {
   state.excluded = [];
   state.votes = [];
   state.playing = null;
+  state.preview = null;
+  state.playlist = null;
+  closeDeck();
 }
 
 async function refreshEvents() {
@@ -301,6 +305,10 @@ async function loadRound(id) {
   ]) : [[], [], [], []];
   if (generation !== state.roundGeneration || eid !== state.eid || !state.session) return;
   if (state.roundId !== id) state.skippedCard = null;
+  if (state.playlist && state.playlist.roundId !== id) {
+    state.playlist = null;
+    closeDeck();
+  }
   Object.assign(state, {roundId:id, playing:null, cards, results, excluded, votes});
   render();
 }
@@ -458,6 +466,7 @@ function selectTab(name) {
     }
     state.tab = name;
     state.playing = null;
+    state.preview = null;
     if (name === "rounds") await loadEvent();
     else { state.roundGeneration++; render(); }
   });
@@ -517,30 +526,74 @@ function profileView(event) {
   }, {id:`profile:${event.id}`}) : el("p", {}, event.profile.display_name));
 }
 
+const providers = {soundcloud:"SoundCloud", youtube:"YouTube"};
+const providerOf = track => track?.provider === "soundcloud" ? "soundcloud" : "youtube";
+const isVideoId = value => /^[A-Za-z0-9_-]{11}$/.test(value ?? "");
+const trackKey = track => `${providerOf(track)}:${track.external_id}`;
+
 function videoId(value) {
-  if (/^[A-Za-z0-9_-]{11}$/.test(value)) return value;
+  if (isVideoId(value)) return value;
   try {
     const u = new URL(value);
     const id = u.hostname === "youtu.be" ? u.pathname.slice(1) :
       ["www.youtube.com","m.youtube.com","youtube.com"].includes(u.hostname)
         ? u.searchParams.get("v") ?? u.pathname.match(/^\/(?:shorts|embed)\/([^/]+)$/)?.[1] : null;
-    if (id && /^[A-Za-z0-9_-]{11}$/.test(id)) return id;
+    if (id && isVideoId(id)) return id;
   } catch { /* Invalid URL. */ }
   throw new Error("Нужна ссылка YouTube или идентификатор видео из 11 символов.");
 }
 
-function safeTrackLink(url, label = "Открыть трек") {
+function httpsUrl(value, hosts) {
   try {
-    const p = new URL(url);
-    if (p.protocol === "https:" && ["www.youtube.com","youtu.be","soundcloud.com"].includes(p.hostname)) {
-      return el("a", {href:p.href, target:"_blank", rel:"noopener noreferrer"}, label);
-    }
-  } catch { /* No external link. */ }
+    const url = new URL(value);
+    if (url.protocol === "https:" && (!hosts || hosts.includes(url.hostname))) return url;
+  } catch { /* Not a URL. */ }
   return null;
 }
 
-async function addTrack(id) {
-  const track = await request(path("/tracks"), "POST", {external_id:id});
+const linkHosts = ["www.youtube.com","youtube.com","m.youtube.com","youtu.be","soundcloud.com","www.soundcloud.com","m.soundcloud.com"];
+
+function safeTrackLink(url, label = "Открыть трек") {
+  const target = httpsUrl(url, linkHosts);
+  return target && el("a", {class:"source-link", href:target.href, target:"_blank", rel:"noopener noreferrer"}, label);
+}
+
+function sourceLink(track) {
+  return safeTrackLink(track.permalink_url, `Открыть в ${providers[providerOf(track)]}`);
+}
+
+function artwork(track, extra = "") {
+  const src = httpsUrl(track.artwork_url)?.href ??
+    (providerOf(track) === "youtube" && isVideoId(track.external_id)
+      ? `https://i.ytimg.com/vi/${track.external_id}/hqdefault.jpg` : null);
+  return src && el("img", {class:`card-art ${extra}`.trim(), alt:"", loading:"lazy", width:144, height:108, src,
+    referrerpolicy:"no-referrer", onerror:event => event.currentTarget.remove()});
+}
+
+function embedSource(track, autoplay = true) {
+  if (providerOf(track) === "youtube") {
+    if (!isVideoId(track.external_id)) return null;
+    return `https://www.youtube-nocookie.com/embed/${track.external_id}${autoplay ? "?autoplay=1&playsinline=1" : ""}`;
+  }
+  const url = httpsUrl(track.embed_url, ["w.soundcloud.com"]);
+  if (!url?.pathname.startsWith("/player")) return null;
+  if (autoplay) url.searchParams.set("auto_play", "true");
+  return url.href;
+}
+
+function embed(track) {
+  const src = embedSource(track);
+  if (!src) return el("p", {class:"meta"}, "Встроенный плеер недоступен. Откройте трек по ссылке.");
+  const soundcloud = providerOf(track) === "soundcloud";
+  return el("iframe", {
+    class:soundcloud ? "player player-sc" : "player", title:`Плеер: ${track.title}`, src,
+    allow:"autoplay; encrypted-media; picture-in-picture; fullscreen",
+    referrerpolicy:"strict-origin-when-cross-origin"
+  });
+}
+
+async function addTrack(provider, id) {
+  const track = await request(path("/tracks"), "POST", {provider, external_id:id});
   await loadEvent();
   if (track.status === "hidden") return "Трек уже есть в списке, но скрыт.";
   return "Трек добавлен.";
@@ -562,16 +615,14 @@ function trackSettings(event, track) {
   }, {id}), id);
 }
 
-function trackImage(id) {
-  return /^[A-Za-z0-9_-]{11}$/.test(id ?? "") &&
-    el("img", {class:"card-art", alt:"", loading:"lazy", width:144, height:108,
-      src:`https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
-      onerror:event => event.currentTarget.remove()});
-}
-
 function durationText(ms) {
   const seconds = Math.floor(ms / 1000);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+function stopSearch() {
+  clearTimeout(searchTimer);
+  searchController?.abort();
 }
 
 async function searchMusic(query, page = 1) {
@@ -581,47 +632,80 @@ async function searchMusic(query, page = 1) {
   const controller = new AbortController();
   searchController = controller;
   const eid = state.eid;
-  const url = path(`/youtube/search?q=${encodeURIComponent(query)}&page=${page}`);
+  const source = state.source;
+  const url = path(`/${source}/search?q=${encodeURIComponent(query)}&page=${page}`);
   const matches = await request(url, "GET", undefined, controller.signal);
-  if (eid !== state.eid || controller !== searchController) return "";
+  if (eid !== state.eid || source !== state.source || controller !== searchController) return "";
   state.query = query;
   state.searchPage = page;
   state.matches = matches;
   state.hasSearched = true;
+  state.preview = null;
   render();
   return matches.length ? "Результаты поиска обновлены." : "На этой странице результатов нет.";
 }
 
+function sourceSwitch(event) {
+  return el("div", {class:"row", role:"group", "aria-label":"Где искать"},
+    Object.entries(providers).map(([name, title]) => button(title, ev => action(ev.currentTarget, async () => {
+      if (state.source === name) return "";
+      stopSearch();
+      state.source = name;
+      state.matches = [];
+      state.hasSearched = false;
+      state.searchPage = 1;
+      state.preview = null;
+      const query = app.querySelector(`form[data-form="search:${event.id}"] input[name=q]`)?.value.trim() ?? state.query;
+      if (query.length >= 2) return searchMusic(query);
+      render();
+      return "";
+    }), {alt:true, class:"alt choice", "aria-pressed":String(state.source === name), "data-focus":`source:${name}`})));
+}
+
+function searchResult(track, featured) {
+  const key = trackKey(track);
+  const listening = state.preview === key;
+  return line(
+    artwork(track),
+    el("div", {class:"track-title"},
+      el("strong", {}, track.title),
+      el("p", {class:"meta"}, track.uploader,
+        track.duration_ms != null && ` · ${durationText(track.duration_ms)}`)),
+    el("div", {class:"row"},
+      button(listening ? "Скрыть плеер" : "Слушать", () => {
+        state.preview = listening ? null : key;
+        render();
+      }, {alt:true, "aria-expanded":String(listening), "aria-label":`${listening ? "Скрыть плеер" : "Слушать"}: ${track.title}`,
+        "data-focus":`listen:${key}`}),
+      featured.has(key) ? el("span", {class:"meta"}, "Уже в списке") :
+        button("Добавить", ev => action(ev.currentTarget, () => addTrack(providerOf(track), track.external_id)), {
+          "aria-label":`Добавить трек: ${track.title}`, "data-focus":`search-result:${key}`
+        })),
+    listening && el("div", {class:"stack result-player"}, embed(track), sourceLink(track)));
+}
+
 function tracksView(event) {
-  const featured = new Set(event.tracks.map(track => track.external_id));
+  const featured = new Set(event.tracks.map(trackKey));
   const results = el("div", {class:"search-results stack", hidden:!state.hasSearched},
     el("h3", {}, "Результаты поиска"),
-    ul(state.matches.map(track => line(
-      trackImage(track.external_id),
-      el("div", {class:"track-title"},
-        el("strong", {}, track.title),
-        el("p", {class:"meta"}, track.uploader,
-          track.duration_ms != null && ` · ${durationText(track.duration_ms)}`),
-        safeTrackLink(track.permalink_url, "Источник на YouTube")),
-      featured.has(track.external_id) ? el("span", {class:"meta"}, "Уже в списке") :
-        button("Добавить", ev => action(ev.currentTarget, () => addTrack(track.external_id)), {
-          "aria-label":`Добавить трек: ${track.title}`, "data-focus":`search-result:${track.external_id}`
-        }))), "По этому запросу ничего не найдено. Попробуйте уточнить название или исполнителя."),
+    ul(state.matches.map(track => searchResult(track, featured)),
+      "По этому запросу ничего не найдено. Попробуйте уточнить название или исполнителя."),
     state.hasSearched && el("div", {class:"row"},
       state.searchPage > 1 && button("Предыдущая страница", ev =>
         action(ev.currentTarget, () => searchMusic(state.query, state.searchPage - 1)), {alt:true}),
       el("span", {class:"meta"}, `Страница ${state.searchPage}`),
       state.searchPage < 5 && state.matches.length === 10 && button("Следующая страница", ev =>
         action(ev.currentTarget, () => searchMusic(state.query, state.searchPage + 1)), {alt:true})));
-  const search = accepting(event) && panel("Поиск YouTube",
+  const search = accepting(event) && panel(`Поиск ${providers[state.source]}`,
+    sourceSwitch(event),
     form([
       field("Название или исполнитель", "q", {
         required:true, minlength:2, maxlength:200, value:state.query, enterkeyhint:"search",
         oninput:ev => {
-          clearTimeout(searchTimer);
-          searchController?.abort();
+          stopSearch();
           results.hidden = true;
           state.hasSearched = false;
+          state.preview = null;
           const query = ev.currentTarget.value.trim();
           if (query.length >= 2) {
             searchTimer = setTimeout(() => action(null, () => searchMusic(query)), 300);
@@ -631,11 +715,11 @@ function tracksView(event) {
       submit("Найти")
     ], values => searchMusic(String(values.get("q")).trim()), {id:`search:${event.id}`}),
     results,
-    el("div", {class:"form-divider"},
+    state.source === "youtube" && el("div", {class:"form-divider"},
       form([field("Ссылка YouTube или ID", "video", {
         required:true, inputmode:"url", maxlength:300, autocapitalize:"none", spellcheck:"false"
       }), submit("Добавить по ссылке")],
-      values => addTrack(videoId(String(values.get("video")).trim())), {id:`add-track:${event.id}`})));
+      values => addTrack("youtube", videoId(String(values.get("video")).trim())), {id:`add-track:${event.id}`})));
 
   return el("div", {class:"stack"}, search,
     event.submission_closed && empty("Приём треков закрыт. Итог доступен во вкладке «Голосование»."),
@@ -643,7 +727,7 @@ function tracksView(event) {
     el("span", {class:"track-title"}, trackName(track), track.status === "hidden" &&
       el("small", {class:"meta"}, " · скрыт"),
       track.suggested_by && el("small", {class:"meta"}, ` · предложил: ${track.suggested_by}`)),
-    el("div", {class:"row"}, safeTrackLink(track.permalink_url),
+    el("div", {class:"row"}, sourceLink(track),
       isAdmin() && accepting(event) && button(track.status === "hidden" ? "Показать" : "Скрыть",
         ev => action(ev.currentTarget, async () => {
           await request(path(`/tracks/${track.id}`), "PUT", {display_title:track.display_title, status:track.status === "hidden" ? "active" : "hidden"});
@@ -881,7 +965,8 @@ function roundsView(event) {
         el("div", {},
           el("p", {class:"meta"}, `${result.score} балл. · за ${result.likes}, против ${result.dislikes}`),
           el("p", {class:"meta"}, `Голосов: ${result.voters}`))
-      )), "Результатов пока нет.")));
+      )), "Результатов пока нет.")),
+    isAdmin() && round && round.status !== "draft" && playlistView(round));
 }
 
 async function vote(round, card, value) {
@@ -897,101 +982,413 @@ async function vote(round, card, value) {
   return value === "void" ? "Оценка отменена." : "Голос учтён.";
 }
 
-function cardTitle(card, canVote, round) {
-  const title = el("div", {class:canVote ? "swipe" : null}, el("strong", {}, card.title),
-    card.artist && el("p", {class:"meta"}, card.artist));
-  if (!canVote) return title;
-  let start;
-  let pending = false;
-  title.addEventListener("pointerdown", event => {
-    if (event.pointerType === "touch") start = {id:event.pointerId, x:event.clientX, y:event.clientY};
-  });
-  title.addEventListener("pointercancel", () => { start = null; });
-  title.addEventListener("pointerup", async event => {
-    if (pending || start?.id !== event.pointerId) return;
-    const dx = event.clientX - start.x;
-    const dy = event.clientY - start.y;
-    start = null;
-    if (Math.abs(dx) < 55 || Math.abs(dx) < 1.4 * Math.abs(dy)) return;
-    pending = true;
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+function cardMeta(card) {
+  return el("p", {class:"meta"}, card.artist,
+    card.duration_ms != null && `${card.artist ? " · " : ""}${durationText(card.duration_ms)}`);
+}
+
+function availabilityNote(card) {
+  if (card.availability === "preview") return el("p", {class:"meta"}, "Доступен только фрагмент.");
+  if (["blocked","unavailable"].includes(card.availability)) {
+    return el("p", {class:"meta"}, "Трек недоступен для воспроизведения.");
+  }
+  return null;
+}
+
+function listenControl(card, round) {
+  if (round.status === "closed") return null;
+  if (state.playing === card.id) {
+    return el("div", {class:"stack"}, embed(card),
+      el("div", {class:"row"}, button("Остановить", () => {
+        state.playing = null;
+        render();
+      }, {alt:true, "data-focus":`play:${card.id}`, "aria-label":`Остановить: ${card.title}`})));
+  }
+  return button("Слушать", () => {
+    state.playing = card.id;
+    render();
+  }, {alt:true, "data-focus":`play:${card.id}`, "aria-label":`Слушать: ${card.title}`});
+}
+
+function swipeCard(round, card, position, total) {
+  const stampLike = el("span", {class:"stamp stamp-like", "aria-hidden":"true"}, "ЗА");
+  const stampNope = el("span", {class:"stamp stamp-nope", "aria-hidden":"true"}, "ПРОТИВ");
+  const grip = el("div", {class:"swipe-grip stack"},
+    artwork(card, "swipe-art"), stampLike, stampNope,
+    el("div", {}, el("strong", {}, card.title), cardMeta(card)));
+  const node = el("article", {class:"swipe-card line stack", "data-top":"", "aria-label":`Трек ${position} из ${total}: ${card.title}`},
+    grip,
+    availabilityNote(card),
+    el("div", {class:"row"}, sourceLink(card), listenControl(card, round)));
+
+  let drag = null;
+  let busy = false;
+  const threshold = () => Math.min(140, node.offsetWidth * .32);
+  const paint = (dx, dy = 0) => {
+    const tilt = reducedMotion.matches ? 0 : dx / 18;
+    node.style.transform = `translate(${dx}px, ${dy * .2}px) rotate(${tilt}deg)`;
+    const strength = Math.min(1, Math.abs(dx) / threshold());
+    stampLike.style.opacity = dx > 0 ? strength : 0;
+    stampNope.style.opacity = dx < 0 ? strength : 0;
+  };
+  const reset = () => {
+    node.classList.remove("dragging");
+    node.classList.add("settling");
+    paint(0);
+    node.style.transform = "";
+  };
+  node.addEventListener("transitionend", () => node.classList.remove("settling"));
+
+  async function commit(value) {
+    if (busy) return;
+    busy = true;
+    const direction = value === "like" ? 1 : -1;
+    node.classList.remove("dragging");
+    node.classList.add("flung");
+    paint(direction * (innerWidth + node.offsetWidth), 0);
     try {
-      await action(null, () => vote(round, card, dx > 0 ? "like" : "dislike"));
+      await action(null, () => vote(round, card, value));
     } finally {
-      pending = false;
+      busy = false;
+      if (node.isConnected) {
+        node.classList.remove("flung");
+        reset();
+      }
     }
+  }
+  node.commitVote = commit;
+
+  grip.addEventListener("pointerdown", event => {
+    if (busy || drag || (event.pointerType === "mouse" && event.button !== 0)) return;
+    drag = {id:event.pointerId, x:event.clientX, y:event.clientY, dx:0, dy:0, decided:false};
+    grip.setPointerCapture(event.pointerId);
   });
-  return title;
+  grip.addEventListener("pointermove", event => {
+    if (drag?.id !== event.pointerId) return;
+    drag.dx = event.clientX - drag.x;
+    drag.dy = event.clientY - drag.y;
+    if (!drag.decided) {
+      if (Math.hypot(drag.dx, drag.dy) < 8) return;
+      if (Math.abs(drag.dy) > Math.abs(drag.dx)) {
+        grip.releasePointerCapture(event.pointerId);
+        drag = null;
+        return;
+      }
+      drag.decided = true;
+      node.classList.add("dragging");
+    }
+    event.preventDefault();
+    paint(drag.dx, drag.dy);
+  });
+  const finish = event => {
+    if (drag?.id !== event.pointerId) return;
+    const {dx, decided} = drag;
+    drag = null;
+    if (!decided) return;
+    if (event.type === "pointerup" && Math.abs(dx) >= threshold()) void commit(dx > 0 ? "like" : "dislike");
+    else reset();
+  };
+  grip.addEventListener("pointerup", finish);
+  grip.addEventListener("pointercancel", finish);
+  grip.addEventListener("lostpointercapture", finish);
+  return node;
+}
+
+function votedRow(round, card, editable) {
+  const options = [["like","За"],["dislike","Против"],["void","Отменить"]];
+  return line(el("div", {class:"stack"},
+    el("div", {}, el("strong", {}, card.title), cardMeta(card)),
+    editable ? el("div", {class:"row", role:"group", "aria-label":`Оценка: ${card.title}`}, options.map(([value, label]) =>
+      button(label, ev => action(ev.currentTarget, () => vote(round, card, value)), {
+        class:"alt vote-button", "data-focus":`vote:${card.id}:${value}`,
+        "aria-pressed":String(card.vote === value), "aria-label":`${label}: ${card.title}`
+      }))) :
+      el("p", {class:"meta"}, `Ваша оценка: ${{like:"За",dislike:"Против",void:"отменена"}[card.vote]}`)));
+}
+
+function adminCardRow(round, card, canExclude) {
+  const exclusionId = `exclude:${card.id}`;
+  const exclude = canExclude && disclosure("Исключить трек", form([
+    field("Причина исключения", "reason", {required:true, maxlength:1000}),
+    submit("Исключить из раунда")
+  ], async values => {
+    await request(path(`/rounds/${round.id}/cards/${card.id}/exclude`), "POST", {
+      reason:String(values.get("reason")).trim()
+    });
+    await loadRound(round.id);
+    return "Трек исключён.";
+  }, {id:exclusionId}), exclusionId);
+  return line(el("div", {class:"stack"}, artwork(card),
+    el("div", {}, el("strong", {}, card.title), cardMeta(card)),
+    availabilityNote(card),
+    el("div", {class:"row"}, sourceLink(card), listenControl(card, round)), exclude));
 }
 
 function cardsView(round, eventStatus) {
   const canVote = !isAdmin() && round.status === "open" && eventStatus === "open";
   const canExclude = isAdmin() && round.status === "open" && eventStatus === "open";
   if (round.status === "closed" && isAdmin()) return null;
-  const selected = state.cards.find(card => card.id === state.playing);
-  const video = selected?.provider === "youtube" && /^[A-Za-z0-9_-]{11}$/.test(selected.external_id)
-    ? el("iframe", {
-        class:"player", title:`Видео ${selected.title}`,
-        src:`https://www.youtube-nocookie.com/embed/${selected.external_id}`,
-        allow:"encrypted-media; picture-in-picture; fullscreen", referrerpolicy:"strict-origin-when-cross-origin"
-      }) : null;
-
-  const player = video && el("div", {class:"stack"}, video,
-    el("div", {class:"row"}, button("Остановить просмотр", () => {
-      state.playing = null;
-      render();
-    }, {alt:true, "data-focus":`play:${selected?.id}`})),
-    el("p", {class:"meta"}, "Если видео недоступно во встроенном плеере, откройте его на YouTube."),
-    safeTrackLink(selected.permalink_url));
-  const row = card => {
-    const play = round.status !== "closed" && card.provider === "youtube" && card.id !== state.playing &&
-      button("Смотреть", () => {
-        state.playing = card.id;
-        render();
-      }, {alt:true, "data-focus":`play:${card.id}`});
-    const options = [["like","За"],["dislike","Против"],["void","Отменить"]];
-    const controls = canVote && el("div", {class:"row"}, options.map(([value,label]) =>
-      button(label, ev => action(ev.currentTarget, () => vote(round,card,value)), {
-        class:"alt vote-button", "data-focus":`vote:${card.id}:${value}`,
-        "aria-pressed":String(card.vote === value),
-        disabled:value === "void" && !["like","dislike"].includes(card.vote)
-      })));
-    const exclusionId = `exclude:${card.id}`;
-    const exclude = canExclude && disclosure("Исключить трек", form([
-      field("Причина исключения", "reason", {required:true, maxlength:1000}),
-      submit("Исключить из раунда")
-    ], async values => {
-      await request(path(`/rounds/${round.id}/cards/${card.id}/exclude`), "POST", {
-        reason:String(values.get("reason")).trim()
-      });
-      await loadRound(round.id);
-      return "Трек исключён.";
-    }, {id:exclusionId}), exclusionId);
-    const art = card.provider === "youtube" && trackImage(card.external_id);
-    return line(el("div", {class:"stack"}, art, cardTitle(card, canVote, round),
-      card.availability === "preview" && el("p", {class:"meta"}, "Доступен только фрагмент."),
-      ["blocked","unavailable"].includes(card.availability) &&
-        el("p", {class:"meta"}, "Видео недоступно для воспроизведения."),
-      round.status === "closed" && card.vote && el("p", {class:"meta"},
-        `Ваша оценка: ${{like:"За",dislike:"Против",void:"отменена"}[card.vote]}`),
-      el("div", {class:"row"}, safeTrackLink(card.permalink_url), play), controls, exclude));
-  };
-  if (!canVote) return panel(isAdmin() ? "Треки раунда" : "Ваши оценки",
-    player, ul(state.cards.filter(card => isAdmin() || card.vote).map(row), "Оценок пока нет."));
+  if (isAdmin()) {
+    return panel("Треки раунда", ul(state.cards.map(card => adminCardRow(round, card, canExclude)), "Оценок пока нет."));
+  }
+  if (!canVote) {
+    return panel("Ваши оценки", ul(state.cards.filter(card => card.vote).map(card => votedRow(round, card, false)), "Оценок пока нет."));
+  }
 
   const scored = state.cards.filter(card => card.vote === "like" || card.vote === "dislike");
   const pending = state.cards.filter(card => card.vote !== "like" && card.vote !== "dislike");
   const skippedIndex = pending.findIndex(card => card.id === state.skippedCard);
-  const current = pending[skippedIndex + 1] ?? pending[0];
-  return el("div", {class:"stack"}, panel("Голосование",
-    el("p", {class:"meta"}, `Оценено ${scored.length} из ${state.cards.length}`),
-    current && empty("Смахните название трека вправо («За») или влево («Против»). Можно также нажать кнопку."),
-    player, ul(current ? [row(current)] : [], "Вы оценили все карточки."),
-    pending.length > 1 && button("Пропустить пока", () => {
+  const start = pending[skippedIndex + 1] ? skippedIndex + 1 : 0;
+  const queue = [...pending.slice(start), ...pending.slice(0, start)];
+  const current = queue[0];
+  const pile = current && el("div", {class:"swipe-deck"},
+    queue.length > 1 && el("div", {class:"swipe-behind line", "aria-hidden":"true"}),
+    swipeCard(round, current, scored.length + 1, state.cards.length));
+  const controls = current && el("div", {class:"row swipe-actions"},
+    button("✕ Против", () => app.querySelector(".swipe-card[data-top]")?.commitVote("dislike"), {
+      alt:true, class:"alt vote-button", "aria-label":`Против: ${current.title}`, "data-focus":"swipe:dislike",
+      "aria-keyshortcuts":"ArrowLeft"
+    }),
+    button("♥ За", () => app.querySelector(".swipe-card[data-top]")?.commitVote("like"), {
+      alt:true, class:"alt vote-button", "aria-label":`За: ${current.title}`, "data-focus":"swipe:like",
+      "aria-keyshortcuts":"ArrowRight"
+    }),
+    pending.length > 1 && button("Пропустить", () => {
       state.skippedCard = current.id;
       state.playing = null;
       render();
-    }, {alt:true})),
-    panel("Ваши оценки", ul(scored.map(row), "Оценок пока нет.")));
+    }, {alt:true, "aria-label":"Пропустить пока", "data-focus":"swipe:skip"}));
+  return el("div", {class:"stack"}, panel("Голосование",
+    el("p", {class:"meta"}, `Оценено ${scored.length} из ${state.cards.length}`),
+    current && empty("Тяните карточку за обложку вправо («За») или влево («Против»). Можно нажать кнопку или стрелку ← →."),
+    current ? el("div", {class:"swipe-stage stack"}, pile, controls) : empty("Вы оценили все карточки. Оценку можно изменить ниже, пока раунд открыт.")),
+    panel("Ваши оценки", ul(scored.map(card => votedRow(round, card, true)), "Оценок пока нет.")));
+}
+
+document.addEventListener("keydown", event => {
+  if (!["ArrowLeft","ArrowRight"].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (event.target.closest?.("input,textarea,select,[contenteditable],iframe")) return;
+  const card = app.querySelector(".swipe-card[data-top]");
+  if (!card) return;
+  event.preventDefault();
+  void card.commitVote(event.key === "ArrowRight" ? "like" : "dislike");
+});
+
+function playlistView(round) {
+  const list = state.playlist?.roundId === round.id ? state.playlist : null;
+  const load = button(list ? "Обновить плейлист" : "Собрать плейлист", ev => action(ev.currentTarget, () => loadPlaylist(round)), {
+    alt:Boolean(list), "data-focus":`playlist-load:${round.id}`
+  });
+  if (!list) {
+    return panel("Плейлист", el("p", {class:"meta"}, "Треки с положительным баллом в порядке рейтинга."), el("div", {class:"row"}, load));
+  }
+  const now = deck.roundId === round.id ? deck.index : -1;
+  return panel("Плейлист",
+    el("div", {class:"row"},
+      list.items.length > 0 && button("Включить", () => startDeck(0), {
+        "data-focus":`playlist-play:${round.id}`, disabled:now >= 0
+      }),
+      list.items.length > 0 && button("Скопировать ссылки", ev => action(ev.currentTarget, async () => {
+        const links = list.items.map(item => httpsUrl(item.permalink_url, linkHosts)?.href).filter(Boolean);
+        if (!navigator.clipboard) throw new Error("Браузер не дал доступ к буферу обмена.");
+        await navigator.clipboard.writeText(links.join("\n"));
+        return `Скопировано ссылок: ${links.length}.`;
+      }), {alt:true, "data-focus":`playlist-copy:${round.id}`}),
+      load),
+    ul(list.items.map((item, index) => el("li", {class:"line toolbar playlist-item", "aria-current":index === now ? "true" : null},
+      el("span", {}, el("span", {class:"rank"}, `${index + 1}. `), item.title,
+        item.artist && el("small", {class:"meta"}, ` · ${item.artist}`)),
+      el("div", {class:"row"},
+        el("span", {class:"meta"}, `${item.score} балл. · за ${item.likes}, против ${item.dislikes}`),
+        button(index === now ? "Играет" : "Играть", () => startDeck(index), {
+          alt:true, disabled:index === now, "aria-label":`Играть: ${item.title}`,
+          "data-focus":`playlist-item:${item.event_track_id}`
+        })))), "Пока нет треков с положительным баллом."));
+}
+
+async function loadPlaylist(round) {
+  const eid = state.eid;
+  const items = await request(path(`/rounds/${round.id}/playlist`));
+  if (eid !== state.eid || state.roundId !== round.id) return "";
+  if (deck.roundId === round.id) closeDeck();
+  state.playlist = {roundId:round.id, items};
+  render();
+  return items.length ? `В плейлисте треков: ${items.length}.` : "";
+}
+
+/* Sequential playlist player. It lives outside #app so re-rendering the page keeps it playing. */
+const deckHost = document.querySelector("#deck");
+const deck = {roundId:null, items:[], index:-1, generation:0, sc:null, scFrame:null, yt:null, ytFrame:null};
+const scripts = new Map();
+
+function loadScript(src, ready) {
+  if (!scripts.has(src)) {
+    scripts.set(src, new Promise((resolve, reject) => {
+      const node = el("script", {src, async:true, onerror:() => {
+        scripts.delete(src);
+        node.remove();
+        reject(new Error("Не удалось загрузить плеер. Проверьте подключение и повторите."));
+      }});
+      ready(resolve);
+      document.head.append(node);
+    }));
+  }
+  return scripts.get(src);
+}
+
+const soundcloudApi = () => loadScript("https://w.soundcloud.com/player/api.js", resolve => {
+  const check = () => window.SC?.Widget ? resolve(window.SC) : setTimeout(check, 50);
+  check();
+});
+const youtubeApi = () => loadScript("https://www.youtube.com/iframe_api", resolve => {
+  if (window.YT?.Player) return resolve(window.YT);
+  const previous = window.onYouTubeIframeAPIReady;
+  window.onYouTubeIframeAPIReady = () => {
+    previous?.();
+    resolve(window.YT);
+  };
+});
+
+function soundcloudTrackUrl(item) {
+  const widget = httpsUrl(item.embed_url, ["w.soundcloud.com"]);
+  return widget?.searchParams.get("url") ?? null;
+}
+
+function closeDeck() {
+  deck.generation++;
+  deck.sc = deck.scFrame = deck.yt = deck.ytFrame = null;
+  deck.roundId = null;
+  deck.items = [];
+  deck.index = -1;
+  if (deckHost) {
+    deckHost.replaceChildren();
+    deckHost.hidden = true;
+  }
+  document.body.classList.remove("has-deck");
+}
+
+function startDeck(index) {
+  if (!state.playlist) return;
+  if (deck.roundId !== state.playlist.roundId) {
+    closeDeck();
+    deck.roundId = state.playlist.roundId;
+    deck.items = state.playlist.items;
+  }
+  void playAt(index);
+}
+
+function deckStep(delta) {
+  const next = deck.index + delta;
+  if (next < 0 || next >= deck.items.length) {
+    if (delta > 0) say("Плейлист закончился.");
+    return;
+  }
+  void playAt(next);
+}
+
+function renderDeck(status = "") {
+  const item = deck.items[deck.index];
+  if (!deckHost || !item) return;
+  deckHost.hidden = false;
+  document.body.classList.add("has-deck");
+  let controls = deckHost.querySelector(".deck-bar");
+  if (!controls) {
+    controls = el("div", {class:"deck-bar"});
+    deckHost.prepend(controls);
+  }
+  controls.replaceChildren(
+    el("div", {class:"deck-now", "aria-live":"polite"},
+      el("strong", {}, item.title),
+      el("p", {class:"meta"}, `${deck.index + 1} из ${deck.items.length}`, item.artist && ` · ${item.artist}`, status && ` · ${status}`)),
+    el("div", {class:"deck-buttons"},
+      button("⏮", () => deckStep(-1), {alt:true, "aria-label":"Предыдущий трек", disabled:deck.index === 0}),
+      button("⏭", () => deckStep(1), {alt:true, "aria-label":"Следующий трек", disabled:deck.index >= deck.items.length - 1}),
+      button("✕", () => {
+        closeDeck();
+        render();
+      }, {alt:true, "aria-label":"Закрыть плеер плейлиста"})));
+}
+
+function deckFrame(kind) {
+  for (const frame of deckHost.querySelectorAll("iframe")) {
+    frame.hidden = frame.dataset.kind !== kind;
+  }
+}
+
+async function playAt(index) {
+  const item = deck.items[index];
+  if (!item || !deckHost) return;
+  const generation = ++deck.generation;
+  deck.index = index;
+  renderDeck("загрузка");
+  render();
+  const current = () => generation === deck.generation;
+  try {
+    if (providerOf(item) === "soundcloud") {
+      const url = soundcloudTrackUrl(item);
+      const src = embedSource(item, true);
+      if (!url || !src) throw new Error("Для этого трека нет встроенного плеера SoundCloud.");
+      deck.yt?.pauseVideo?.();
+      const SC = await soundcloudApi();
+      if (!current()) return;
+      if (deck.sc) {
+        deck.sc.load(url, {auto_play:true, visual:false});
+      } else {
+        const frame = el("iframe", {
+          class:"deck-player", "data-kind":"soundcloud", title:"Плеер плейлиста SoundCloud", src,
+          allow:"autoplay", referrerpolicy:"strict-origin-when-cross-origin"
+        });
+        deckHost.append(frame);
+        deck.scFrame = frame;
+        deck.sc = SC.Widget(frame);
+        deck.sc.bind(SC.Widget.Events.FINISH, () => {
+          if (deck.sc && providerOf(deck.items[deck.index]) === "soundcloud") deckStep(1);
+        });
+        deck.sc.bind(SC.Widget.Events.ERROR, () => renderDeck("ошибка воспроизведения"));
+      }
+      deckFrame("soundcloud");
+    } else {
+      if (!isVideoId(item.external_id)) throw new Error("Для этого трека нет встроенного плеера YouTube.");
+      deck.sc?.pause();
+      const YT = await youtubeApi();
+      if (!current()) return;
+      if (deck.yt?.loadVideoById) {
+        deck.yt.loadVideoById(item.external_id);
+      } else if (!deck.ytFrame) {
+        const origin = encodeURIComponent(location.origin);
+        const frame = el("iframe", {
+          class:"deck-player deck-video", "data-kind":"youtube", title:"Плеер плейлиста YouTube",
+          src:`https://www.youtube-nocookie.com/embed/${item.external_id}?enablejsapi=1&autoplay=1&playsinline=1&origin=${origin}`,
+          allow:"autoplay; encrypted-media; picture-in-picture; fullscreen", referrerpolicy:"strict-origin-when-cross-origin"
+        });
+        deckHost.append(frame);
+        deck.ytFrame = frame;
+        const player = new YT.Player(frame, {events:{
+          onReady:event => {
+            deck.yt = event.target;
+            const wanted = deck.items[deck.index];
+            if (providerOf(wanted) === "youtube") {
+              if (wanted.external_id !== item.external_id) event.target.loadVideoById(wanted.external_id);
+              else event.target.playVideo();
+            }
+          },
+          onStateChange:event => {
+            if (event.data === YT.PlayerState.ENDED && providerOf(deck.items[deck.index]) === "youtube") deckStep(1);
+          },
+          onError:() => renderDeck("видео недоступно во встроенном плеере")
+        }});
+        void player;
+      }
+      deckFrame("youtube");
+    }
+    if (current()) renderDeck();
+  } catch (error) {
+    if (!current()) return;
+    renderDeck("ошибка");
+    say(error.message, "error");
+  }
 }
 
 function render() {

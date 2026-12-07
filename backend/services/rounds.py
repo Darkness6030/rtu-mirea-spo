@@ -13,6 +13,12 @@ from backend.services.events import (
 )
 from backend.validation import clean
 
+EMBED_URL = """CASE t.provider
+           WHEN 'youtube' THEN 'https://www.youtube-nocookie.com/embed/' || t.external_id
+           WHEN 'soundcloud' THEN 'https://w.soundcloud.com/player/?url='
+           || 'https%%3A//api.soundcloud.com/tracks/' || t.external_id || '&auto_play=false&visual=true&show_comments=false&show_reposts=false'
+           || '&hide_related=true' END AS embed_url"""
+
 
 async def create_round(eid: UUID, data: RoundData, actor: Actor, conn: Connection):
     require_manual_round(await event(conn, eid, actor))
@@ -170,9 +176,9 @@ async def cards(eid: UUID, rid: UUID, actor: Actor, conn: Connection):
         conn,
         """SELECT rt.id,rt.event_track_id,coalesce(rt.title_snapshot,et.display_title,t.title) AS title,
            coalesce(rt.artist_snapshot,t.artist_name,t.uploader_name) AS artist,
-           t.permalink_url,t.artwork_url,t.provider,t.external_id,t.availability,
-           CASE WHEN t.provider='youtube' THEN
-           'https://www.youtube-nocookie.com/embed/' || t.external_id END AS embed_url,
+           t.permalink_url,t.artwork_url,t.provider,t.external_id,t.availability,t.duration_ms,"""
+        + EMBED_URL
+        + """,
            v.value AS vote,coalesce(v.version,0) AS version
            FROM round_tracks rt JOIN event_tracks et ON et.id=rt.event_track_id
            JOIN tracks t ON t.id=et.track_id
@@ -202,16 +208,44 @@ async def results(eid: UUID, rid: UUID, actor: Actor, conn: Connection):
         fail(409, "RESULTS_NOT_AVAILABLE")
     return await fetchall(
         conn,
-        """SELECT rt.id,rt.title_snapshot AS title,rt.artist_snapshot AS artist,
+        """SELECT rt.id,rt.event_track_id,rt.title_snapshot AS title,rt.artist_snapshot AS artist,
+           t.provider,t.external_id,t.permalink_url,t.artwork_url,t.duration_ms,"""
+        + EMBED_URL
+        + """,
            count(*) FILTER(WHERE v.value='like') AS likes,
            count(*) FILTER(WHERE v.value='dislike') AS dislikes,
            count(*) FILTER(WHERE v.value IN ('like','dislike')) AS voters,
            count(*) FILTER(WHERE v.value='like')-count(*) FILTER(WHERE v.value='dislike') AS score
-           FROM round_tracks rt LEFT JOIN votes v ON v.round_track_id=rt.id
-           WHERE rt.round_id=%s AND NOT rt.is_excluded GROUP BY rt.id
+           FROM round_tracks rt JOIN event_tracks et ON et.id=rt.event_track_id
+           JOIN tracks t ON t.id=et.track_id LEFT JOIN votes v ON v.round_track_id=rt.id
+           WHERE rt.round_id=%s AND NOT rt.is_excluded GROUP BY rt.id,t.id
            ORDER BY score DESC,likes DESC,rt.id""",
         (rid,),
     )
+
+
+PLAYLIST_FIELDS = (
+    "event_track_id",
+    "title",
+    "artist",
+    "provider",
+    "external_id",
+    "permalink_url",
+    "embed_url",
+    "artwork_url",
+    "duration_ms",
+    "score",
+    "likes",
+    "dislikes",
+)
+
+
+async def playlist(eid: UUID, rid: UUID, actor: Actor, conn: Connection):
+    return [
+        {key: row[key] for key in PLAYLIST_FIELDS}
+        for row in await results(eid, rid, actor, conn)
+        if row["score"] > 0
+    ]
 
 
 async def exclude_card(

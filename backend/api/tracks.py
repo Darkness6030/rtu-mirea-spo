@@ -4,17 +4,24 @@ from uuid import UUID
 from fastapi import APIRouter, Query
 
 from backend.api.dependencies import CurrentActor, CurrentAdmin, Db
-from backend.schemas import TrackData, TrackEdit, YouTubeSearchResult
+from backend.schemas import TrackData, TrackEdit, TrackSearchResult
 from backend.services import tracks as service
 
 router = APIRouter()
 
 
-@router.get("/events/{eid}/youtube/search", response_model=list[YouTubeSearchResult])
+@router.get("/events/{eid}/youtube/search", response_model=list[TrackSearchResult])
 async def search_tracks(
     eid: UUID, q: str, actor: CurrentActor, conn: Db, page: Annotated[int, Query(ge=1, le=5)] = 1
 ):
     return await service.search_tracks(eid, q, actor, conn, page)
+
+
+@router.get("/events/{eid}/soundcloud/search", response_model=list[TrackSearchResult])
+async def search_soundcloud(
+    eid: UUID, q: str, actor: CurrentActor, conn: Db, page: Annotated[int, Query(ge=1, le=5)] = 1
+):
+    return await service.search_tracks(eid, q, actor, conn, page, "soundcloud")
 
 
 @router.post("/events/{eid}/tracks", status_code=201)
