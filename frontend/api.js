@@ -26,7 +26,14 @@ const messages = {
   YOUTUBE_SEARCH_TIMEOUT: "YouTube не успел ответить. Повторите поиск или добавьте трек по ссылке.",
   YOUTUBE_VIDEO_NOT_AVAILABLE: "Это видео недоступно. Проверьте ссылку или выберите другое.",
   YOUTUBE_SEARCH_UNAVAILABLE: "Поиск YouTube временно недоступен. Повторите попытку или добавьте трек по ссылке.",
-  YOUTUBE_LOOKUP_UNAVAILABLE: "Не удалось получить данные о видео. Повторите попытку позже."
+  YOUTUBE_LOOKUP_UNAVAILABLE: "Не удалось получить данные о видео. Повторите попытку позже.",
+  SOUNDCLOUD_RATE_LIMIT: "SoundCloud временно ограничил запросы. Попробуйте чуть позже.",
+  SOUNDCLOUD_SEARCH_TIMEOUT: "SoundCloud не успел ответить. Повторите поиск или переключитесь на YouTube.",
+  SOUNDCLOUD_SEARCH_UNAVAILABLE: "Поиск SoundCloud временно недоступен. Повторите попытку или переключитесь на YouTube.",
+  SOUNDCLOUD_TRACK_NOT_AVAILABLE: "Этот трек SoundCloud недоступен. Выберите другой.",
+  SOUNDCLOUD_LOOKUP_UNAVAILABLE: "Не удалось получить данные о треке SoundCloud. Повторите попытку позже.",
+  INVALID_SOUNDCLOUD_RESPONSE: "SoundCloud вернул неожиданный ответ. Повторите попытку позже.",
+  RESULTS_NOT_AVAILABLE: "Итоги доступны после открытия раунда."
 };
 
 export class ApiError extends Error {

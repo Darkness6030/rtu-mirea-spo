@@ -12,11 +12,12 @@
 | Приглашения | `GET`, `POST /events/{id}/invites`, `PUT`, `DELETE /events/{id}/invites/{id}`, `POST /invites/open`, `POST /auth/join` |
 | Гости | `GET /events/{id}/participants`, `PUT /events/{id}/participants/{pid}`, `POST /events/{id}/participants/{pid}/recovery`, `POST /auth/recover` |
 | Профиль гостя | `GET`, `PUT /events/{id}/profile` |
-| Треки | `GET /events/{id}/youtube/search`, `GET`, `POST /events/{id}/tracks`, `PUT /events/{id}/tracks/{id}`, `POST /events/{id}/tracks/{tid}/hide` |
+| Треки | `GET /events/{id}/soundcloud/search`, `GET /events/{id}/youtube/search`, `GET`, `POST /events/{id}/tracks`, `PUT /events/{id}/tracks/{id}`, `POST /events/{id}/tracks/{tid}/hide` |
 | Раунды | `GET`, `POST /events/{id}/rounds`, `PUT /events/{id}/rounds/{id}`, `POST /events/{id}/rounds/{id}/state/{state}`, `GET …/excluded` |
 | Исключение карточки | `POST /events/{id}/rounds/{rid}/cards/{cid}/exclude` |
 | Модерация | `GET …/rounds/{rid}/votes`, `PUT …/cards/{cid}/votes/{pid}`, `POST …/rounds/{rid}/participants/{pid}/votes/void` |
 | Голосование | `GET …/cards`, `PUT …/cards/{id}/vote`, `GET …/results` |
+| Плейлист | `GET …/rounds/{rid}/playlist` |
 
 `frontend/api.js` отвечает за JSON, заголовок Bearer и сообщения об ошибках.
 `frontend/app.js` хранит состояние текущего мероприятия и раунда. Независимые
@@ -46,9 +47,25 @@ JWT хранится в `sessionStorage` и передаётся только в
 восстановления сроком 15 минут. Старые сессии отзываются, а гость сохраняет
 идентификатор и историю. Ссылка не расходует переход по приглашению.
 
-Поиск запускается через 300 мс при наборе текста либо по кнопке. Результаты
-разделены максимум на пять страниц. Свой трек можно скрыть до включения
+Поиск запускается через 300 мс при наборе текста либо по кнопке. Переключатель
+выбирает SoundCloud (по умолчанию) или YouTube. Результаты разделены максимум
+на пять страниц. Кнопка «Слушать» загружает виджет SoundCloud или плеер YouTube.
+Добавление по ссылке доступно только для YouTube. Свой трек можно скрыть до включения
 в открытый или закрытый раунд.
+
+Гость голосует стопкой карточек. Карточку тянут за обложку мышью или пальцем:
+вправо — «За», влево — «Против». Короткий жест возвращает карточку на место.
+Те же оценки ставят кнопки под карточкой и стрелки ← →. Плеер внутри карточки
+не начинает перетаскивание. Оценённые карточки уходят в «Ваши оценки», где
+голос можно изменить или отменить. При `prefers-reduced-motion` анимации
+отключены.
+
+В разделе «Плейлист» организатор собирает список треков открытого или
+закрытого раунда с баллом больше 0. «Включить» проигрывает их подряд:
+SoundCloud через Widget API, YouTube через IFrame API. Скрипты плееров
+загружаются только по нажатию. Плеер закреплён внизу экрана и закрывается при
+смене раунда или мероприятия. «Скопировать ссылки» копирует ссылки на треки по
+одной на строку. Экспорта в аккаунт SoundCloud нет.
 
 ## Развёртывание на сервере
 
@@ -57,7 +74,8 @@ JWT хранится в `sessionStorage` и передаётся только в
 в отдельном профиле. Доступ извне обеспечивает системный Nginx.
 На сервере прямые запросы к YouTube не проходят. Для поиска и получения
 метаданных установлен `TRACK_VOTE_YOUTUBE_PROXY` в локальном `.env`. Параметр
-действует только на запросы YouTube. Приём запросов браузера, API и соединение
+действует только на запросы YouTube. Для SoundCloud есть аналогичный
+`TRACK_VOTE_SOUNDCLOUD_PROXY`. Приём запросов браузера, API и соединение
 PostgreSQL используют прежние маршруты.
 
 

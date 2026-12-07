@@ -12,16 +12,17 @@ docker compose up --build
 `admin` и пароль из строки `Local administrator credentials` в выводе.
 При желании задайте собственный первый пароль через `TRACK_VOTE_ADMIN_PASSWORD`
 (от 12 символов). На существующих данных этот параметр пароль не меняет.
-Для поиска YouTube не нужен ключ. Контейнеру нужен сетевой доступ к YouTube.
+Для поиска SoundCloud и YouTube не нужны ключи. Контейнеру нужен сетевой доступ к ним.
 
-Если том PostgreSQL уже создан предыдущей версией, один раз примените миграцию.
-Она сохраняет треки, раунды и голоса:
+Если том PostgreSQL уже создан предыдущей версией, один раз примените миграции.
+Они сохраняют треки, раунды и голоса:
 
 ```sh
 docker compose exec -T db psql -U track_vote -d track_vote -v ON_ERROR_STOP=1 < database/migration_youtube.sql
+docker compose exec -T db psql -U track_vote -d track_vote -v ON_ERROR_STOP=1 < database/migration_soundcloud.sql
 ```
 
-Без Docker примените этот же SQL через `psql "$DATABASE_URL"` к существующей базе.
+Без Docker примените эти же SQL-файлы через `psql "$DATABASE_URL"` к существующей базе.
 
 Для фонового режима: `docker compose up -d --build`, пароль можно посмотреть
 через `docker compose logs api`, пока сохранены логи первого запуска.

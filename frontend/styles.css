@@ -616,7 +616,7 @@ details.event-create[open] > summary {
   color: var(--accent);
 }
 
-button.choice[aria-current="true"], button.vote-button[aria-pressed="true"] {
+button.choice[aria-current="true"], button.choice[aria-pressed="true"], button.vote-button[aria-pressed="true"] {
   border-color: var(--accent);
   background: var(--accent-surface);
   color: var(--accent);
@@ -631,6 +631,7 @@ button.button-danger {
 
 @media (hover: hover) {
   button.choice[aria-current="true"]:not(:disabled):hover,
+  button.choice[aria-pressed="true"]:not(:disabled):hover,
   button.vote-button[aria-pressed="true"]:not(:disabled):hover {
     border-color: var(--accent);
     background: #34462e;
@@ -691,6 +692,166 @@ button.button-danger {
 
 .search-results .card-art {
   width: 5rem;
+}
+
+.player-sc {
+  aspect-ratio: auto;
+  height: 166px;
+}
+
+.result-player {
+  flex-basis: 100%;
+}
+
+.swipe-stage {
+  width: min(100%, 22rem);
+  margin-inline: auto;
+}
+
+.swipe-deck {
+  display: grid;
+}
+
+.swipe-deck > * {
+  grid-area: 1 / 1;
+}
+
+.swipe-behind {
+  transform: translateY(.5rem) scale(.97);
+  opacity: .6;
+}
+
+.swipe-card {
+  position: relative;
+  z-index: 1;
+  background: var(--surface-raised);
+}
+
+.swipe-card.settling {
+  transition: transform .3s ease;
+}
+
+.swipe-card.flung {
+  transition: transform .3s ease-in;
+}
+
+.swipe-grip {
+  position: relative;
+  cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.swipe-card.dragging .swipe-grip {
+  cursor: grabbing;
+}
+
+.swipe-art {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.stamp {
+  position: absolute;
+  top: 1rem;
+  padding: .1rem .5rem;
+  border: 3px solid currentColor;
+  border-radius: 8px;
+  background: var(--canvas);
+  font-size: 1.6rem;
+  font-weight: 800;
+  line-height: 1.1;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.stamp-like {
+  left: 1rem;
+  color: var(--accent);
+  transform: rotate(-12deg);
+}
+
+.stamp-nope {
+  right: 1rem;
+  color: var(--danger);
+  transform: rotate(12deg);
+}
+
+.swipe-actions {
+  flex-wrap: nowrap;
+  gap: .4rem;
+}
+
+.swipe-actions > button {
+  flex: 1 1 0;
+  min-height: 36px;
+  padding: .35rem .5rem;
+  font-size: .85rem;
+  white-space: nowrap;
+}
+
+.playlist-item[aria-current="true"] {
+  border-color: var(--accent);
+  background: var(--accent-surface);
+}
+
+.deck {
+  position: fixed;
+  z-index: 2;
+  inset: auto 0 0;
+  display: grid;
+  gap: .5rem;
+  padding: .6rem max(var(--gutter), calc((100% - var(--page-width)) / 2)) max(.6rem, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.deck[hidden], .deck-player[hidden] {
+  display: none;
+}
+
+.deck-bar {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+}
+
+.deck-now {
+  flex: 1;
+  min-width: 0;
+}
+
+.deck-buttons {
+  display: flex;
+  gap: .4rem;
+}
+
+.deck-player {
+  width: 100%;
+  height: 120px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.deck-video {
+  width: min(100%, 22rem);
+  height: auto;
+  aspect-ratio: 16 / 9;
+}
+
+body.has-deck {
+  padding-bottom: 12rem;
+}
+
+body.has-deck:has(.deck-video:not([hidden])) {
+  padding-bottom: 20rem;
+}
+
+body.has-deck #status {
+  bottom: 13rem;
 }
 
 @media (min-width: 45rem) {
@@ -803,5 +964,9 @@ button.button-danger {
 
   button[data-pending]::after {
     animation: none;
+  }
+
+  .swipe-card.settling, .swipe-card.flung {
+    transition: none;
   }
 }

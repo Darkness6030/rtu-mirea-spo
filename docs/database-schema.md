@@ -1,6 +1,6 @@
 # Схема базы данных приложения для голосования за треки
 
-Реляционная модель хранит мероприятия, ограниченные приглашения, гостей, предложения YouTube и независимые раунды голосования. PostgreSQL обеспечивает ключи, уникальность и транзакции. Правила жизненного цикла и прав доступа реализуются сервисным слоем монолита. Пользовательские требования описаны в [user-stories.md](user-stories.md), физическая схема — в [schema.sql](../database/schema.sql).
+Реляционная модель хранит мероприятия, ограниченные приглашения, гостей, предложения SoundCloud и YouTube и независимые раунды голосования. PostgreSQL обеспечивает ключи, уникальность и транзакции. Правила жизненного цикла и прав доступа реализуются сервисным слоем монолита. Пользовательские требования описаны в [user-stories.md](user-stories.md), физическая схема — в [schema.sql](../database/schema.sql).
 
 ## Концептуальная модель
 
@@ -33,7 +33,7 @@ erDiagram
 
 ## Общие соглашения
 
-- `id`: UUID, первичный ключ, генерируется приложением. Внешний идентификатор YouTube хранится как текст из 11 символов. Ранее сохранённые идентификаторы SoundCloud остаются в истории.
+- `id`: UUID, первичный ключ, генерируется приложением. Внешний идентификатор хранится как текст: 11 символов для YouTube, от 1 до 20 цифр для SoundCloud.
 - Время: `timestamptz`, хранение абсолютного времени и отображение в выбранной зоне. `created_at` и аналогичные поля имеют серверное значение по умолчанию. `updated_at` обновляется приложением в каждой операции.
 - Статусы: `varchar` с `CHECK`, чтобы изменения набора не требовали управления PostgreSQL enum.
 - `NULL` означает отсутствие значения; пустая строка допускается лишь у явно необязательного текстового содержимого.
@@ -89,12 +89,12 @@ erDiagram
 
 | Таблица | Поля и назначение |
 |---|---|
-| `tracks` | `id uuid PK`; `provider varchar(20)` youtube по умолчанию, soundcloud для истории; `external_id text`; `title text`; `artist_name text NULL`; `uploader_name text`; `permalink_url text`; `artwork_url text NULL`; `duration_ms bigint NULL >= 0`; `availability varchar(12)` unknown, playable, preview, blocked, unavailable; `fetched_at timestamptz` |
+| `tracks` | `id uuid PK`; `provider varchar(20)` youtube (по умолчанию) или soundcloud; `external_id text`; `title text`; `artist_name text NULL`; `uploader_name text`; `permalink_url text`; `artwork_url text NULL`; `duration_ms bigint NULL >= 0`; `availability varchar(12)` unknown, playable, preview, blocked, unavailable; `fetched_at timestamptz` |
 | `event_tracks` | `id uuid PK`; `event_id uuid FK`; `track_id uuid FK`; `added_by_participant_id uuid NULL`; `added_by_admin_id uuid NULL FK`; `display_title varchar(200) NULL`; `status varchar(10)` active или hidden; `created_at`, `updated_at timestamptz` |
 
 UQ `(provider, external_id)` исключает дубли каталога. UQ `(event_id, track_id)` исключает повторное предложение той же записи. Скрытый дубль не создаёт новую запись: администратор может восстановить существующее предложение. Введённая строка поиска не сохраняется как самостоятельный музыкальный трек. `artist_name` не подменяется именем загрузившего пользователя; при отсутствии исполнителя интерфейс явно показывает загрузившего пользователя.
 
-Медиа не скачиваются и не хранятся. `permalink_url` ведёт на видео, а API вычисляет `embed_url` из YouTube ID. Возможность встраивания может измениться после добавления.
+Медиа не скачиваются и не хранятся. `permalink_url` ведёт на страницу трека, а API вычисляет `embed_url` из ID: iframe YouTube или виджет SoundCloud. Возможность встраивания может измениться после добавления.
 
 ### Раунды и карточки
 
@@ -258,4 +258,4 @@ ORDER BY score DESC, likes DESC, rt.id ASC;
 
 Практические занятия №3 и №4 из предоставленных DOCX требуют сущности, атрибуты, связи, ключи, типы, индексы, ограничения, нормализацию, оптимизацию и безопасность; эти разделы представлены выше. Учебные задания не задают конкретную предметную область или СУБД.
 
-Поиск выполняется через yt-dlp без загрузки медиа. Для воспроизведения используется [iframe-плеер YouTube](https://developers.google.com/youtube/player_parameters). Миграция `database/migration_youtube.sql` сохраняет старые записи, меняет провайдера по умолчанию и проверяет формат YouTube ID.
+Поиск выполняется через yt-dlp без загрузки медиа. Для воспроизведения используются [iframe-плеер YouTube](https://developers.google.com/youtube/player_parameters) и [виджет SoundCloud](https://developers.soundcloud.com/docs/api/html5-widget). Миграция `database/migration_soundcloud.sql` добавляет проверку SoundCloud ID из цифр. Миграция `database/migration_youtube.sql` сохраняет старые записи, меняет провайдера по умолчанию и проверяет формат YouTube ID.

@@ -135,6 +135,7 @@ def test_round_vote_and_results(client, monkeypatch):
     found = client.get(path + "/youtube/search", headers=p, params={"q": "Demo"})
     assert found.status_code == 200, found.text
     assert found.json()[0]["external_id"] == video_id
+    assert found.json()[0]["provider"] == "youtube"
     assert (
         client.get(path + "/youtube/search", headers=p, params={"q": "Demo", "page": 2}).status_code
         == 200
