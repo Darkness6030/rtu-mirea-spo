@@ -62,7 +62,7 @@ async def tracks(eid: UUID, actor: Actor, conn: Connection):
     await event(conn, eid, actor)
     return await fetchall(
         conn,
-        """SELECT et.id,et.status,coalesce(et.display_title,t.title) AS title,
+        """SELECT et.id,et.status,et.display_title,coalesce(et.display_title,t.title) AS title,
            coalesce(t.artist_name,t.uploader_name) AS artist,t.permalink_url,t.artwork_url,
            t.provider,t.external_id,CASE WHEN t.provider='youtube' THEN
            'https://www.youtube-nocookie.com/embed/' || t.external_id END AS embed_url

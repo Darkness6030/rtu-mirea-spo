@@ -18,6 +18,23 @@ async def participants(eid: UUID, actor: Actor, conn: Connection):
     )
 
 
+async def own_profile(eid: UUID, actor: Actor, conn: Connection, name: str | None = None):
+    if actor["role"] != "participant":
+        fail(403, "PARTICIPANT_REQUIRED")
+    current_event = await event(conn, eid, actor)
+    if name is None:
+        return await fetchone(
+            conn, "SELECT id,display_name FROM participants WHERE id=%s", (actor["id"],)
+        )
+    require_open(current_event)
+    return await fetchone(
+        conn,
+        """UPDATE participants SET display_name=%s,updated_at=now()
+           WHERE id=%s RETURNING id,display_name""",
+        (clean(name), actor["id"]),
+    )
+
+
 async def edit_participant(
     eid: UUID, pid: UUID, data: ParticipantEdit, actor: Actor, conn: Connection
 ):

@@ -92,6 +92,15 @@ def test_invite_concurrency_and_retry(client):
     b = client.post(P + "/auth/join", json=data)
     assert a.status_code == b.status_code == 200
     assert a.json()["participant_id"] == b.json()["participant_id"]
+    guest = {"Authorization": "Bearer " + b.json()["access_token"]}
+    profile = path + "/profile"
+    assert client.get(profile, headers=h).status_code == 403
+    assert client.get(profile, headers=guest).json()["display_name"] == "Guest"
+    assert client.put(profile, headers=guest, json={"name": "  "}).status_code == 422
+    renamed = client.put(profile, headers=guest, json={"name": "  New name  "})
+    assert renamed.json() == {"id": a.json()["participant_id"], "display_name": "New name"}
+    assert client.post(path + "/state/closed", headers=h).status_code == 200
+    assert client.put(profile, headers=guest, json={"name": "Late"}).status_code == 409
 
 
 def test_round_vote_and_results(client, monkeypatch):

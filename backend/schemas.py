@@ -35,8 +35,11 @@ class TrackData(BaseModel):
     external_id: str = Field(pattern=r"^[A-Za-z0-9_-]{11}$")
 
 
-class ParticipantEdit(BaseModel):
+class ParticipantName(BaseModel):
     name: str = Field(min_length=1, max_length=50)
+
+
+class ParticipantEdit(ParticipantName):
     status: str = Field(pattern="^(active|blocked)$")
 
 

@@ -8,11 +8,13 @@
 | Сценарий | Запросы |
 |---|---|
 | Вход, выход | `POST /auth/admin`, `POST /auth/logout` |
-| События | `GET`, `POST /events`, `GET /events/{id}`, `POST /events/{id}/state/{state}` |
-| Приглашения | `GET`, `POST /events/{id}/invites`, `DELETE /events/{id}/invites/{id}`, `POST /invites/open`, `POST /auth/join` |
+| События | `GET`, `POST /events`, `GET`, `PUT /events/{id}`, `POST /events/{id}/state/{state}` |
+| Приглашения | `GET`, `POST /events/{id}/invites`, `PUT`, `DELETE /events/{id}/invites/{id}`, `POST /invites/open`, `POST /auth/join` |
 | Гости | `GET /events/{id}/participants`, `PUT /events/{id}/participants/{id}` |
+| Профиль гостя | `GET`, `PUT /events/{id}/profile` |
 | Треки | `GET /events/{id}/youtube/search`, `GET`, `POST /events/{id}/tracks`, `PUT /events/{id}/tracks/{id}` |
 | Раунды | `GET`, `POST /events/{id}/rounds`, `POST /events/{id}/rounds/{id}/state/{state}` |
+| Исключение карточки | `POST /events/{id}/rounds/{rid}/cards/{cid}/exclude` |
 | Голосование | `GET …/cards`, `PUT …/cards/{id}/vote`, `GET …/results` |
 
 `frontend/api.js` отвечает за JSON, заголовок Bearer и сообщения об ошибках.
@@ -28,12 +30,12 @@ JWT хранится в `sessionStorage` и передаётся только в
 заголовок. Пользовательские поля выводятся через DOM как текст. Сторонний
 плеер загружается по действию пользователя и закрывается при смене раунда.
 
-## Развёртывание на Fyvessa
+## Развёртывание на сервере
 
-Fyvessa использует `compose.deploy.yaml` вместе с `compose.fyvessa.yaml`.
+Сервер использует `compose.deploy.yaml` вместе с `compose.fyvessa.yaml`.
 Последний включает API на `127.0.0.1:18443` и оставляет внутренний Nginx
 в отдельном профиле. Доступ извне обеспечивает системный Nginx.
-На Fyvessa прямые запросы к YouTube не проходят. Для поиска и получения
+На сервере прямые запросы к YouTube не проходят. Для поиска и получения
 метаданных установлен `TRACK_VOTE_YOUTUBE_PROXY` в локальном `.env`. Параметр
 действует только на запросы YouTube. Приём запросов браузера, API и соединение
 PostgreSQL используют прежние маршруты.

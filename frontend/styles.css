@@ -178,6 +178,10 @@ main {
   min-width: 0;
 }
 
+main:has(.landing) {
+  margin-block: clamp(1rem, 3svh, 2.5rem);
+}
+
 .hero {
   display: grid;
   align-content: start;
@@ -195,7 +199,6 @@ main {
   grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr);
   gap: clamp(1.15rem, 5vw, 5.3rem);
   align-items: start;
-  padding-block: clamp(.4rem, 4vw, 3rem);
 }
 
 .landing-hero {
@@ -323,9 +326,6 @@ input[type="checkbox"] {
 }
 
 #status:not(:empty) {
-  position: sticky;
-  z-index: 3;
-  top: .65rem;
   width: fit-content;
   max-width: 100%;
   margin-bottom: 1.1rem;
@@ -612,6 +612,22 @@ button.button-danger {
   user-select: none;
 }
 
+[data-disclosure] > summary {
+  min-height: 44px;
+  padding-block: .55rem;
+  color: var(--accent);
+}
+
+[data-disclosure] > form {
+  margin-block: .35rem .7rem;
+}
+
+.card-art {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+
 @media (min-width: 45rem) {
   form:has(> label > input[name="q"]),
   form:has(> label > input[name="video"]) {
@@ -622,6 +638,50 @@ button.button-danger {
   form:has(> label > input[name="q"]) > button,
   form:has(> label > input[name="video"]) > button {
     min-height: 46px;
+  }
+}
+
+@media (width > 48rem) and (height <= 44rem) {
+  body:has(.landing) .top {
+    min-height: 56px;
+    padding-block: .35rem;
+  }
+
+  .landing {
+    grid-template-columns: minmax(0, 1fr);
+    gap: .75rem;
+  }
+
+  .landing-hero {
+    grid-template-columns: minmax(0, 1fr) minmax(6rem, 25%);
+    column-gap: 1.5rem;
+    row-gap: .35rem;
+    padding: 1rem 1.4rem;
+  }
+
+  .landing-hero h1, .landing-hero p {
+    max-width: none;
+  }
+
+  .landing-hero h1 {
+    font-size: clamp(2rem, 4vw, 3rem);
+  }
+
+  .landing-hero::after {
+    grid-area: 1 / 2 / span 2;
+    align-self: center;
+    justify-self: end;
+    height: 3rem;
+    margin: 0;
+  }
+
+  .access {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+
+  .access > .panel {
+    padding: clamp(1rem, 3svh, 1.4rem);
   }
 }
 
