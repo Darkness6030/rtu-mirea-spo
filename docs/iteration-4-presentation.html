@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Track Vote — КР № 4</title>
+<style>
+  :root {
+    --bg: #111412;
+    --panel: #1a1f1b;
+    --panel-2: #222924;
+    --line: #2f3831;
+    --text: #eef2ee;
+    --muted: #9aa69c;
+    --accent: #d4f59a;
+    --accent-dim: #3a4a2a;
+    --warn: #f5d38a;
+    --bad: #f29a8a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden;
+  }
+  .deck { position: relative; height: 100%; }
+  .slide {
+    position: absolute; inset: 0;
+    padding: 56px max(16px, 7vw) 88px;
+    display: none; flex-direction: column; gap: 20px;
+    overflow-y: auto;
+  }
+  .slide.active { display: flex; animation: fade .25s ease-out; }
+  @keyframes fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: reduce) { .slide.active { animation: none; } }
+
+  h1 { font-size: clamp(32px, 5vw, 56px); line-height: 1.1; margin: 0; letter-spacing: -.02em; }
+  h2 { font-size: clamp(24px, 3.2vw, 36px); margin: 0; letter-spacing: -.01em; }
+  h3 { font-size: 17px; margin: 0 0 6px; color: var(--accent); }
+  p { margin: 0; }
+  .muted { color: var(--muted); }
+  .kicker { color: var(--accent); font-size: 13px; text-transform: uppercase; letter-spacing: .12em; }
+  code { font: 13px/1.4 ui-monospace, Menlo, monospace; background: var(--panel-2); padding: 1px 6px; border-radius: 4px; }
+
+  .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+  .big { font-size: 40px; font-weight: 700; color: var(--accent); line-height: 1; }
+
+  .logo { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; }
+  .logo i { width: 26px; height: 26px; border-radius: 7px; background: var(--accent); display: inline-block; }
+  .team { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; font-size: 14px; background: var(--panel); }
+
+  /* Network diagram */
+  .net { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .node {
+    background: var(--panel); border: 1px solid var(--line); color: var(--text);
+    border-radius: 10px; padding: 12px 16px; font: inherit; font-weight: 600; cursor: pointer;
+  }
+  .node[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-dim); }
+  .node:focus-visible, .tab:focus-visible, .btn:focus-visible, .nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .arrow { color: var(--muted); font-size: 13px; }
+  .detail { min-height: 72px; }
+
+  /* Tabs & table */
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+  .tab {
+    background: var(--panel); color: var(--text); border: 1px solid var(--line);
+    border-radius: 999px; padding: 6px 14px; font: inherit; font-size: 14px; cursor: pointer;
+  }
+  .tab[aria-selected="true"] { background: var(--accent); color: #142010; border-color: var(--accent); font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; }
+  td:first-child { color: var(--muted); white-space: nowrap; }
+  .st { white-space: nowrap; font-size: 13px; }
+  .st.ok { color: var(--accent); }
+  .st.alt { color: var(--warn); }
+
+  /* Voting mockup */
+  .split { display: grid; gap: 24px; grid-template-columns: minmax(0, 1fr) 300px; align-items: start; }
+  @media (max-width: 760px) { .split { grid-template-columns: 1fr; } }
+  .phone { width: 100%; max-width: 300px; justify-self: center; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 14px; }
+  .cover {
+    aspect-ratio: 1; border-radius: 10px; display: grid; place-items: center;
+    background: radial-gradient(circle at 30% 30%, #3b4a33, #151a16 70%);
+    font-size: 42px; font-weight: 800; color: var(--accent); letter-spacing: -.03em;
+  }
+  .track { margin: 10px 0 12px; }
+  .track b { display: block; }
+  .btns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .btn {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px 4px; font: inherit; font-size: 13px; cursor: pointer;
+  }
+  .btn.primary { background: var(--accent); color: #142010; border-color: var(--accent); font-weight: 600; }
+  .score { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); margin-top: 10px; }
+
+  /* Codes */
+  .codes { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+  .code { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+  .code b { font-size: 22px; color: var(--accent); display: block; }
+
+  /* Nav */
+  .nav {
+    position: fixed; left: 0; right: 0; bottom: 0; height: 64px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 0 max(16px, 7vw); background: linear-gradient(transparent, var(--bg) 35%);
+  }
+  .nav button {
+    background: var(--panel); color: var(--text); border: 1px solid var(--line);
+    border-radius: 8px; width: 40px; height: 36px; font-size: 18px; cursor: pointer;
+  }
+  .nav button:disabled { opacity: .35; cursor: default; }
+  .dots { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+  .nav .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line); border: 0; padding: 0; cursor: pointer; }
+  .nav .dot.on { background: var(--accent); }
+  .counter { font-size: 13px; color: var(--muted); min-width: 48px; text-align: center; }
+  .progress { position: fixed; top: 0; left: 0; height: 3px; background: var(--accent); transition: width .2s; }
+</style>
+</head>
+<body>
+<div class="progress" id="progress"></div>
+<main class="deck" id="deck">
+
+  <!-- 1 -->
+  <section class="slide">
+    <span class="logo"><i></i>Track Vote</span>
+    <div style="margin-top:auto">
+      <p class="kicker">Контрольная работа № 4 · Создание программного обеспечения</p>
+      <h1 style="margin-top:12px">Интеграция интерфейса и API<br>приложения Track Vote</h1>
+      <p class="muted" style="margin-top:14px;max-width:640px">Гости предлагают треки, голосуют карточками в раундах и видят рейтинг мероприятия.</p>
+    </div>
+    <div style="margin-top:auto;display:flex;flex-direction:column;gap:10px">
+      <div class="team">
+        <span class="chip">Кирьянов Константин</span>
+        <span class="chip">Котовщиков Андрей</span>
+        <span class="chip">Кошеленко Никита</span>
+        <span class="chip">Харьков Владимир</span>
+      </div>
+      <p class="muted" style="font-size:14px">ЭФБО-01-24 · Преподаватель: Волгин С. А. · РТУ МИРЭА, 2026</p>
+    </div>
+  </section>
+
+  <!-- 2 -->
+  <section class="slide">
+    <p class="kicker">Требования</p>
+    <h2>Задача и аудитория</h2>
+    <div class="grid">
+      <div class="card"><h3>Организатор</h3><p>Создаёт событие, выпускает приглашения, собирает треки, меняет черновик, открывает и закрывает раунд.</p></div>
+      <div class="card"><h3>Гость</h3><p>Входит по ссылке и имени без аккаунта музыкального сервиса, предлагает трек, слушает и оценивает с телефона.</p></div>
+      <div class="card"><h3>Рейтинг</h3><p class="big" style="font-size:28px">«За» − «Против»</p><p class="muted" style="margin-top:6px">При равенстве — больше «За», затем UUID карточки.</p></div>
+    </div>
+    <div class="card">
+      <h3>Критерии приёмки</h3>
+      <p>Два независимых браузера проходят путь от приглашения до рейтинга · гость видит только своё событие · повторная оценка не дублирует запись · после закрытия раунда изменения запрещены · массовое аннулирование подтверждается и пишется в аудит.</p>
+    </div>
+    <p class="muted" style="font-size:14px">Ограничения: один сервер, один владелец и один открытый раунд на мероприятие; цель — 100 участников и p95 до 500 мс (требует замера).</p>
+  </section>
+
+  <!-- 3 -->
+  <section class="slide">
+    <p class="kicker">Архитектура</p>
+    <h2>Слоистый модульный монолит</h2>
+    <p class="muted">Нажмите на узел схемы.</p>
+    <div class="net" id="net">
+      <button class="node" data-k="browser">Браузер</button><span class="arrow">→ TLS →</span>
+      <button class="node" data-k="nginx">Nginx · 443</button><span class="arrow">→ loopback →</span>
+      <button class="node" data-k="api">FastAPI</button><span class="arrow">→ data →</span>
+      <button class="node" data-k="db">PostgreSQL</button>
+      <span class="arrow">· FastAPI →</span>
+      <button class="node" data-k="yt">YouTube</button>
+    </div>
+    <div class="card detail" id="netDetail"></div>
+    <div class="grid">
+      <div class="card"><h3>Почему не микросервисы</h3><p>Единый выпуск и общие транзакции; роутеры, сервисы и интеграцию можно проверять отдельно без сетевых отказов между ними.</p></div>
+      <div class="card"><h3>Паттерны</h3><p>Service Layer, Dependency Injection (FastAPI Depends), Adapter для поиска, фасад API на клиенте, конечные автоматы события и раунда.</p></div>
+    </div>
+  </section>
+
+  <!-- 4 -->
+  <section class="slide">
+    <p class="kicker">База данных</p>
+    <h2>PostgreSQL 16 · 13 таблиц</h2>
+    <div class="grid">
+      <div class="card"><span class="big">13</span><p class="muted" style="margin-top:6px">таблиц с UUID-ключами и составными ключами в границах мероприятия</p></div>
+      <div class="card"><span class="big">1</span><p class="muted" style="margin-top:6px">открытый раунд — частичный уникальный индекс</p></div>
+      <div class="card"><span class="big">1</span><p class="muted" style="margin-top:6px">голос на пару участник–карточка — UNIQUE</p></div>
+    </div>
+    <div class="card">
+      <h3>Связи</h3>
+      <p><code>admins</code> → <code>admin_sessions</code>, <code>events</code> → <code>invite_links</code> → <code>invite_visits</code> → <code>participants</code> → <code>participant_sessions</code></p>
+      <p style="margin-top:6px"><code>tracks</code> ↔ <code>events</code> через <code>event_tracks</code> · <code>voting_rounds</code> → <code>round_tracks</code> · <code>votes</code> · <code>audit_log</code></p>
+    </div>
+    <div class="card">
+      <h3>Транзакции</h3>
+      <p>Лимит приглашения и выдача пропуска — одна транзакция. Голос и закрытие раунда блокируют общую строку. Замена черновика и массовое аннулирование с журналом откатываются целиком при сбое.</p>
+    </div>
+  </section>
+
+  <!-- 5 -->
+  <section class="slide">
+    <p class="kicker">Реализация</p>
+    <h2>Интерфейс ↔ API</h2>
+    <div class="grid">
+      <div class="card"><h3>Frontend</h3><p><code>app.js</code> — DOM, состояние, черновики форм. <code>api.js</code> — JSON + Bearer JWT, ошибки на русском.</p></div>
+      <div class="card"><h3>Backend</h3><p><code>api/</code> маршруты и доступ, <code>services/</code> правила, <code>schemas.py</code> Pydantic, <code>db.py</code> psycopg, <code>integrations/youtube.py</code>.</p></div>
+      <div class="card"><h3>Авторизация</h3><p>Организатор — пароль Argon2. Гость — пропуск по приглашению, затем JWT в sessionStorage. Секреты хранятся хешами.</p></div>
+    </div>
+    <p class="muted">Валидация в четыре слоя: HTML → Pydantic → сервис → CHECK/UNIQUE. Ответ об ошибке — единый JSON с кодом:</p>
+    <div class="codes">
+      <div class="code"><b>401</b>неверный вход</div>
+      <div class="code"><b>422</b>ошибка формы</div>
+      <div class="code"><b>409</b>конфликт версии</div>
+      <div class="code"><b>502</b>отказ поиска</div>
+    </div>
+  </section>
+
+  <!-- 6 -->
+  <section class="slide">
+    <p class="kicker">Интерфейс</p>
+    <h2>Голосование карточками</h2>
+    <div class="split">
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <div class="card"><h3>Пользовательский интерфейс</h3><p>Главная разделяет вход организатора и открытие приглашения. На телефоне — одна колонка. Голос ставится свайпом, кнопками или стрелками ← →.</p></div>
+        <div class="card"><h3>Визуальный дизайн</h3><p>Тёмный фон, контрастный текст, светло-зелёные кнопки, видимый фокус для клавиатуры, компактная вёрстка для низких окон.</p></div>
+        <div class="card"><h3>Модерация</h3><p>Организатор меняет состав черновика, исправляет одну оценку или подтверждённо аннулирует все оценки заблокированного гостя — с аудитом по каждой.</p></div>
+      </div>
+      <div class="phone" aria-label="Макет экрана голосования">
+        <p style="font-weight:600">Голосование</p>
+        <p class="muted" style="font-size:13px;margin-bottom:10px" id="voteProgress"></p>
+        <div class="cover" id="voteCover"></div>
+        <div class="track"><b id="voteTitle"></b><span class="muted" style="font-size:13px" id="voteArtist"></span></div>
+        <div class="btns">
+          <button class="btn" data-v="-1">✕ Против</button>
+          <button class="btn primary" data-v="1">♥ За</button>
+          <button class="btn" data-v="0">Пропустить</button>
+        </div>
+        <div class="score" id="voteScore"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 7 -->
+  <section class="slide">
+    <p class="kicker">Тестирование</p>
+    <h2>Проверка интерфейса и приложения</h2>
+    <div class="grid">
+      <div class="card"><span class="big">11</span><p class="muted" style="margin-top:6px">автотестов на отдельной PostgreSQL</p></div>
+      <div class="card"><span class="big">10</span><p class="muted" style="margin-top:6px">размеров окна Chrome, от 1470×718 до 320 px</p></div>
+      <div class="card"><span class="big">0</span><p class="muted" style="margin-top:6px">горизонтальных прокруток в этих тестах</p></div>
+    </div>
+    <div class="grid">
+      <div class="card"><h3>Автоматические проверки</h3><p>Атомарная замена состава, откат невалидной правки, конкурентный вход, права модерации, строки аудита. OpenAPI совпадает с контрактом, Ruff и Node.js — без ошибок.</p></div>
+      <div class="card"><h3>Сквозной сценарий</h3><p>Приглашение → поиск с паузой и второй страницей → голос по двум карточкам → смена черновика → одиночная и массовая коррекция → исключение и восстановление доступа.</p></div>
+      <div class="card"><h3>Отзыв пользователя</h3><p>Владелец в Chrome на Mac: низ стартовой страницы выходил за окно. Исправлено — меньше отступов и отдельная компоновка низких окон.</p></div>
+    </div>
+  </section>
+
+  <!-- 8 -->
+  <section class="slide">
+    <p class="kicker">Эксплуатация</p>
+    <h2>Сборка, поставка и наблюдаемость</h2>
+    <div class="grid">
+      <div class="card"><h3>Развёртывание</h3><p><code>docker compose up --build</code>. Nginx принимает HTTPS на 443 и проксирует к FastAPI на 127.0.0.1:18443. Порт 5432 наружу не опубликован.</p></div>
+      <div class="card"><h3>CI</h3><p>GitHub Actions: Ruff, проверка JS, pytest с PostgreSQL и две smoke-задачи Compose. Выкладка на сервер — вручную с откатом образа.</p></div>
+      <div class="card"><h3>Мониторинг</h3><p><code>/health/live</code> — процесс, <code>/health/ready</code> — БД и схема. Журналы Nginx и API, аудит бизнес-действий в PostgreSQL.</p></div>
+      <div class="card"><h3>Производительность</h3><p>HTML без кэша, статика с ETag. Параллельные чтения, отбрасывание устаревших ответов, поиск с паузой 300 мс и до 5 страниц.</p></div>
+      <div class="card"><h3>Резервное копирование</h3><p>pg_dump → pg_restore в отдельную базу. При остановке БД readiness отдавал 503 и вернулся к 200 после запуска.</p></div>
+    </div>
+  </section>
+
+  <!-- 9 -->
+  <section class="slide">
+    <p class="kicker">User Story Map</p>
+    <h2>Сверка 20 историй</h2>
+    <div class="tabs" role="tablist" id="roleTabs">
+      <button class="tab" role="tab" data-role="A" aria-selected="true">Организатор</button>
+      <button class="tab" role="tab" data-role="P" aria-selected="false">Участник</button>
+    </div>
+    <div class="tabs" id="statusTabs">
+      <button class="tab" data-st="all" aria-selected="true">Все</button>
+      <button class="tab" data-st="ok" aria-selected="false">Выполнено</button>
+      <button class="tab" data-st="alt" aria-selected="false">С заменой</button>
+    </div>
+    <div class="card" style="padding:4px 8px">
+      <table>
+        <thead><tr><th>ID</th><th>История</th><th>Статус</th><th>Реализация</th></tr></thead>
+        <tbody id="storyRows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 10 -->
+  <section class="slide">
+    <p class="kicker">Итоги</p>
+    <h2>Заключение и развитие</h2>
+    <div class="grid">
+      <div class="card"><span class="big">20/20</span><p class="muted" style="margin-top:6px">историй сверено; 5 реализованы с заменой</p></div>
+      <div class="card"><span class="big">HTTPS</span><p class="muted" style="margin-top:6px">рабочий MVP: от приглашения до опубликованного рейтинга</p></div>
+    </div>
+    <div class="card">
+      <h3>Отличия от исходного плана</h3>
+      <p>YouTube вместо SoundCloud, JWT в sessionStorage вместо cookie. Доступность стороннего медиа и нагрузочные цели требуют отдельной проверки.</p>
+    </div>
+    <div class="card">
+      <h3>Следующая итерация</h3>
+      <p>Замер p95 и конкуренции по мероприятию → пул PostgreSQL, кэш публичных данных поиска с TTL, лимиты нагрузки → несколько API-процессов с общей БД и JWT-ключом.</p>
+    </div>
+    <p class="muted" style="margin-top:auto">Спасибо за внимание!</p>
+  </section>
+
+</main>
+
+<nav class="nav" aria-label="Навигация по слайдам">
+  <button id="prev" aria-label="Предыдущий слайд">←</button>
+  <div class="dots" id="dots"></div>
+  <span class="counter" id="counter"></span>
+  <button id="next" aria-label="Следующий слайд">→</button>
+</nav>
+
+<script>
+  // Slides
+  const slides = [...document.querySelectorAll('.slide')];
+  const dots = document.getElementById('dots');
+  let current = 0;
+
+  slides.forEach((_, i) => {
+    const d = document.createElement('button');
+    d.className = 'dot';
+    d.setAttribute('aria-label', `Слайд ${i + 1}`);
+    d.onclick = () => go(i);
+    dots.appendChild(d);
+  });
+
+  function go(i) {
+    current = Math.max(0, Math.min(slides.length - 1, i));
+    slides.forEach((s, j) => s.classList.toggle('active', j === current));
+    [...dots.children].forEach((d, j) => d.classList.toggle('on', j === current));
+    document.getElementById('counter').textContent = `${current + 1} / ${slides.length}`;
+    document.getElementById('prev').disabled = current === 0;
+    document.getElementById('next').disabled = current === slides.length - 1;
+    document.getElementById('progress').style.width = `${(current + 1) / slides.length * 100}%`;
+    history.replaceState(null, '', `#${current + 1}`);
+  }
+
+  document.getElementById('prev').onclick = () => go(current - 1);
+  document.getElementById('next').onclick = () => go(current + 1);
+  document.addEventListener('keydown', e => {
+    if (e.target.closest('.phone')) return;
+    if (['ArrowRight', 'PageDown', ' '].includes(e.key)) { e.preventDefault(); go(current + 1); }
+    if (['ArrowLeft', 'PageUp'].includes(e.key)) { e.preventDefault(); go(current - 1); }
+    if (e.key === 'Home') go(0);
+    if (e.key === 'End') go(slides.length - 1);
+  });
+
+  let touchX = null;
+  document.getElementById('deck').addEventListener('touchstart', e => { touchX = e.touches[0].clientX; }, { passive: true });
+  document.getElementById('deck').addEventListener('touchend', e => {
+    if (touchX === null || e.target.closest('.phone')) return;
+    const dx = e.changedTouches[0].clientX - touchX;
+    if (Math.abs(dx) > 60) go(current + (dx < 0 ? 1 : -1));
+    touchX = null;
+  });
+
+  // Architecture
+  const netInfo = {
+    browser: ['Браузер', 'Клиентский JavaScript: каркас, темы, адаптивность. Хранит JWT в sessionStorage и отправляет его в Authorization. Плеер YouTube запускается по действию.'],
+    nginx: ['Nginx · 443', 'Принимает HTTPS, перенаправляет HTTP на HTTPS и проксирует запросы к FastAPI через loopback 127.0.0.1:18443.'],
+    api: ['FastAPI', 'Раздаёт интерфейс и API с одного источника. Роутеры → сервисы → БД; роль и соединение приходят через Depends.'],
+    db: ['PostgreSQL', 'Хранит всё состояние: 13 таблиц, транзакции, ограничения и аудит. Доступна API только по внутренней сети Docker.'],
+    yt: ['YouTube', 'Внешний поиск изолирован от транзакции: перед ожиданием ответа сервис освобождает блокировку события. Используется отдельный исходящий маршрут.'],
+  };
+  const nodes = [...document.querySelectorAll('.node')];
+  function showNode(k) {
+    nodes.forEach(n => n.setAttribute('aria-pressed', n.dataset.k === k));
+    const [title, text] = netInfo[k];
+    document.getElementById('netDetail').innerHTML = `<h3>${title}</h3><p>${text}</p>`;
+  }
+  nodes.forEach(n => n.onclick = () => showNode(n.dataset.k));
+  showNode('api');
+
+  // Voting mockup
+  const cards = [
+    { t: 'One More Time', a: 'Daft Punk', c: 'DP' },
+    { t: "Don't Stop Me Now", a: 'Queen', c: 'Q' },
+    { t: 'Do I Wanna Know?', a: 'Arctic Monkeys', c: 'AM' },
+  ];
+  const votes = {};
+  let ci = 0;
+  function renderVote() {
+    const done = Object.keys(votes).length;
+    document.getElementById('voteProgress').textContent = `Оценено ${done} из ${cards.length}`;
+    const c = cards[ci];
+    document.getElementById('voteCover').textContent = c.c;
+    document.getElementById('voteTitle').textContent = c.t;
+    document.getElementById('voteArtist').textContent = c.a;
+    const v = votes[ci];
+    document.getElementById('voteScore').innerHTML =
+      `<span>Ваша оценка: ${v === 1 ? '«За»' : v === -1 ? '«Против»' : '—'}</span><span>${ci + 1}/${cards.length}</span>`;
+  }
+  document.querySelectorAll('.btn[data-v]').forEach(b => b.onclick = () => {
+    const v = +b.dataset.v;
+    if (v !== 0) votes[ci] = v;
+    ci = (ci + 1) % cards.length;
+    renderVote();
+  });
+  renderVote();
+
+  // Story map
+  const stories = [
+    ['A01', 'Вход организатора', 'ok', 'Вход, выход, отзыв JWT и контроль владельца.'],
+    ['A02', 'Создание мероприятия', 'ok', 'Черновик, название, описание, расписание, проверка дат.'],
+    ['A03', 'Изменение и завершение', 'ok', 'Старые и новые значения в аудите; закрытие события закрывает раунд.'],
+    ['A04', 'Создание приглашения', 'ok', 'Подпись, срок и лимит; список со счётчиком.'],
+    ['A05', 'Управление приглашением', 'ok', 'Правка лимита, срока и подписи, отзыв; отражается в аудите.'],
+    ['A06', 'Управление гостями', 'ok', 'Статус, блокировка, одноразовая ссылка восстановления на 15 минут.'],
+    ['A07', 'Управление треками', 'alt', 'YouTube вместо SoundCloud, локальная подпись, скрытие, исключение с причиной.'],
+    ['A08', 'Управление раундами', 'ok', 'Название и состав в черновике; исключение карточки после открытия.'],
+    ['A09', 'Просмотр результатов', 'ok', 'Баллы, счётчики, нулевые результаты, стабильная сортировка, история исключений.'],
+    ['A10', 'Исправление голосов', 'ok', 'Одна оценка или подтверждённое массовое аннулирование с аудитом.'],
+    ['P01', 'Открытие приглашения', 'alt', 'Идемпотентный запрос; заголовки и состояние вкладки вместо cookie.'],
+    ['P02', 'Вступление по имени', 'alt', 'Один пропуск — один участник; JWT в sessionStorage вместо cookie.'],
+    ['P03', 'Изменение своего имени', 'ok', '«Мой профиль»: UUID, авторство и голоса сохраняются.'],
+    ['P04', 'Поиск трека', 'alt', 'YouTube, 2–200 символов, пауза 300 мс, до 5 страниц по 10.'],
+    ['P05', 'Предложение трека', 'ok', 'Проверка записи, дедупликация, привязка автора, скрытие своего предложения.'],
+    ['P06', 'Карточки голосования', 'ok', 'Текущая карточка, обложка, прогресс; очередь восстанавливается после перезагрузки.'],
+    ['P07', 'Прослушивание', 'alt', 'Встроенный плеер YouTube по действию; ссылка на источник, если плеер недоступен.'],
+    ['P08', 'Свайп и кнопки', 'ok', 'Свайп вправо/влево и кнопки, сохранение на сервере.'],
+    ['P09', 'Изменение и отмена голоса', 'ok', 'Версии, журнал изменений, возврат отменённой карточки.'],
+    ['P10', 'Итоговый рейтинг', 'ok', 'Общий итог после закрытия и только свои оценки.'],
+  ];
+  let role = 'A', st = 'all';
+  function renderStories() {
+    document.getElementById('storyRows').innerHTML = stories
+      .filter(s => s[0][0] === role && (st === 'all' || s[2] === st))
+      .map(s => `<tr><td>${s[0]}</td><td>${s[1]}</td><td class="st ${s[2]}">${s[2] === 'ok' ? 'Выполнено' : 'С заменой'}</td><td>${s[3]}</td></tr>`)
+      .join('') || '<tr><td colspan="4" class="muted">Нет историй с таким статусом</td></tr>';
+  }
+  function bindTabs(id, attr, set) {
+    const tabs = [...document.querySelectorAll(`#${id} .tab`)];
+    tabs.forEach(t => t.onclick = () => {
+      tabs.forEach(x => x.setAttribute('aria-selected', x === t));
+      set(t.dataset[attr]);
+      renderStories();
+    });
+  }
+  bindTabs('roleTabs', 'role', v => role = v);
+  bindTabs('statusTabs', 'st', v => st = v);
+  renderStories();
+
+  go((parseInt(location.hash.slice(1), 10) || 1) - 1);
+</script>
+</body>
+</html>
