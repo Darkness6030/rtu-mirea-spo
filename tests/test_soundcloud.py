@@ -42,6 +42,9 @@ def test_flat_search_and_lookup_use_soundcloud_ids(monkeypatch):
         def __exit__(self, *_):
             pass
 
+        def add_info_extractor(self, extractor):
+            assert extractor.ie_key() in {"Soundcloud", "SoundcloudSearch"}
+
         def extract_info(self, query, *, download, process=True):
             assert download is False
             if query == soundcloud.api_url(TRACK_ID):

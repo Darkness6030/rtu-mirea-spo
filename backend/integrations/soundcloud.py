@@ -6,6 +6,7 @@ from typing import Any
 
 from anyio import CapacityLimiter, to_thread
 from yt_dlp import YoutubeDL
+from yt_dlp.extractor.soundcloud import SoundcloudIE, SoundcloudSearchIE
 from yt_dlp.networking.exceptions import HTTPError as SoundCloudHTTPError
 from yt_dlp.networking.exceptions import TransportError
 from yt_dlp.utils import DownloadError
@@ -15,6 +16,27 @@ from backend.errors import fail
 TRACK_ID = re.compile(r"[0-9]{1,20}")
 SEARCH_LIMIT = 10
 search_workers = CapacityLimiter(2)
+
+
+class MetadataArtwork:
+    def _extract_thumbnails(self, info):
+        url = info.get("artwork_url") or (info.get("user") or {}).get("avatar_url")
+        return [{"url": url}] if url else None
+
+
+class MetadataTrackIE(MetadataArtwork, SoundcloudIE):
+    @classmethod
+    def ie_key(cls):
+        return SoundcloudIE.ie_key()
+
+    def _extract_info_dict(self, info, *args, **kwargs):
+        return super()._extract_info_dict(info, *args, **(kwargs | {"extract_flat": True}))
+
+
+class MetadataSearchIE(MetadataArtwork, SoundcloudSearchIE):
+    @classmethod
+    def ie_key(cls):
+        return SoundcloudSearchIE.ie_key()
 
 
 def api_url(track_id: str) -> str:
@@ -69,6 +91,7 @@ def track(info: dict[str, Any]) -> dict[str, Any] | None:
 
 def search_sync(query: str, page: int = 1) -> list[dict[str, Any]]:
     with YoutubeDL(options() | {"extract_flat": "in_playlist"}) as downloader:
+        downloader.add_info_extractor(MetadataSearchIE())
         info = downloader.extract_info(f"scsearch{SEARCH_LIMIT * page}:{query}", download=False)
     entries = (info or {}).get("entries") or []
     return [
@@ -80,6 +103,7 @@ def search_sync(query: str, page: int = 1) -> list[dict[str, Any]]:
 
 def lookup_sync(track_id: str) -> dict[str, Any] | None:
     with YoutubeDL(options()) as downloader:
+        downloader.add_info_extractor(MetadataTrackIE())
         return track(downloader.extract_info(api_url(track_id), download=False, process=False))
 
 
